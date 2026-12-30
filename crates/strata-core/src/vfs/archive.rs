@@ -165,9 +165,7 @@ impl ArchiveVfs {
             } else {
                 EntryKind::File
             };
-            let modified = item.last_modified().and_then(|t| {
-                civil_to_system(t.year().into(), t.month().into(), t.day().into(), t.hour(), t.minute(), t.second())
-            });
+            let modified = item.last_modified().and_then(zip_time);
             let size = item.size();
             drop(item);
             // A zip symlink stores its target as its data.
@@ -651,21 +649,20 @@ fn resolve_symlink(link: &Path, target: &str) -> PathBuf {
     PathBuf::from(format!("/{}", parts.join("/")))
 }
 
-/// Converts a calendar date and time (UTC) to a `SystemTime`.
-fn civil_to_system(year: i64, month: u32, day: u32, hour: u8, minute: u8, second: u8) -> Option<SystemTime> {
-    if !(1..=12).contains(&month) || day == 0 {
-        return None;
-    }
-    // Days since 1970-01-01, from Howard Hinnant's `days_from_civil`.
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (month as i64 + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day as i64 - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    let secs = days * 86_400 + hour as i64 * 3600 + minute as i64 * 60 + second as i64;
-    u64::try_from(secs).ok().map(|s| UNIX_EPOCH + Duration::from_secs(s))
+/// A zip item's date and time, stored in local time, as a `SystemTime`.
+fn zip_time(t: zip::DateTime) -> Option<SystemTime> {
+    use chrono::TimeZone;
+    chrono::Local
+        .with_ymd_and_hms(
+            t.year().into(),
+            t.month().into(),
+            t.day().into(),
+            t.hour().into(),
+            t.minute().into(),
+            t.second().into(),
+        )
+        .earliest()
+        .map(SystemTime::from)
 }
 
 #[cfg(test)]
@@ -944,16 +941,29 @@ mod tests {
     }
 
     #[test]
-    fn converts_dates() {
-        let t = civil_to_system(2024, 2, 29, 12, 0, 0).unwrap();
-        assert_eq!(t.duration_since(UNIX_EPOCH).unwrap().as_secs(), 1_709_208_000);
-    }
-
-    #[test]
     fn detects_formats_by_name() {
         assert_eq!(ArchiveFormat::detect("a.TGZ"), Some(ArchiveFormat::Tar(Compression::Gzip)));
         assert_eq!(ArchiveFormat::detect("a.tar.zst"), Some(ArchiveFormat::Tar(Compression::Zstd)));
         assert_eq!(ArchiveFormat::detect("a.jar"), Some(ArchiveFormat::Zip));
         assert_eq!(ArchiveFormat::detect("log.gz"), None);
+    }
+
+    #[test]
+    fn zip_times_are_local() {
+        use chrono::TimeZone;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("t.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&file).unwrap());
+        // Two dates half a year apart, so one is off UTC in most time zones.
+        for (name, month) in [("winter", 1), ("summer", 7)] {
+            let time = zip::DateTime::from_date_and_time(2024, month, 15, 12, 30, 10).unwrap();
+            zip.start_file(name, zip::write::SimpleFileOptions::default().last_modified_time(time)).unwrap();
+        }
+        zip.finish().unwrap();
+        let vfs = ArchiveVfs::open(&file).unwrap();
+        for (name, month) in [("/winter", 1), ("/summer", 7)] {
+            let local = chrono::Local.with_ymd_and_hms(2024, month, 15, 12, 30, 10).unwrap();
+            assert_eq!(vfs.stat(Path::new(name)).unwrap().modified, Some(SystemTime::from(local)));
+        }
     }
 }

@@ -23,7 +23,8 @@ fn format_size(bytes: u64, base: f64, units: &[&str]) -> String {
     }
     let mut value = bytes as f64;
     let mut unit = 0;
-    while value >= base && unit < units.len() - 1 {
+    // What would round up to a full unit moves on: 1.0 MiB, not 1024.0 KiB.
+    while value >= base - 0.05 && unit < units.len() - 1 {
         value /= base;
         unit += 1;
     }
@@ -44,23 +45,37 @@ pub fn permissions_string(mode: u32) -> String {
 
 /// Minimal glob: `*` matches any run, `?` one character; case-insensitive.
 pub fn glob_match(pattern: &str, name: &str) -> bool {
-    fn go(p: &[char], n: &[char]) -> bool {
-        match (p.first(), n.first()) {
-            (None, None) => true,
-            (Some('*'), _) => go(&p[1..], n) || (!n.is_empty() && go(p, &n[1..])),
-            (Some('?'), Some(_)) => go(&p[1..], &n[1..]),
-            (Some(a), Some(b)) if a.eq_ignore_ascii_case(b) => go(&p[1..], &n[1..]),
-            _ => false,
-        }
-    }
     let p: Vec<char> = pattern.chars().collect();
     let n: Vec<char> = name.chars().collect();
-    go(&p, &n)
+    let (mut i, mut j) = (0, 0);
+    // After the last `*`: where the pattern goes on, and in the name too.
+    // Only that star is retried, as trying all of them takes exponential time.
+    let mut star: Option<(usize, usize)> = None;
+    while j < n.len() {
+        match p.get(i) {
+            Some('*') => {
+                i += 1;
+                star = Some((i, j));
+            }
+            Some(c) if *c == '?' || c.eq_ignore_ascii_case(&n[j]) => {
+                i += 1;
+                j += 1;
+            }
+            _ => {
+                let Some((after, from)) = star else { return false };
+                star = Some((after, from + 1));
+                (i, j) = (after, from + 1);
+            }
+        }
+    }
+    p[i..].iter().all(|c| *c == '*')
 }
 
 /// Converts a path to a forward-slash string, as remote backends expect.
+/// Elsewhere than on Windows a backslash is part of a name and stays.
 pub fn posix(path: &Path) -> String {
-    let s = path.to_string_lossy().replace('\\', "/");
+    let s = path.to_string_lossy();
+    let s = if cfg!(windows) { s.replace('\\', "/") } else { s.into_owned() };
     if s.is_empty() {
         "/".to_string()
     } else {
@@ -154,6 +169,7 @@ pub fn split_command(line: &str) -> Vec<String> {
             (Some('"'), '\\') | (None, '\\') => {
                 if let Some(next) = chars.next() {
                     current.push(next);
+                    in_arg = true;
                 }
             }
             (Some(_), c) => current.push(c),
@@ -205,6 +221,7 @@ mod tests {
     fn sizes_are_human_readable() {
         assert_eq!(human_size(512), "512 B");
         assert_eq!(human_size(1536), "1.5 KiB");
+        assert_eq!(human_size(1024 * 1024 - 1), "1.0 MiB", "never 1024.0 KiB");
         assert_eq!(human_size(3 * 1024 * 1024 * 1024), "3.0 GiB");
         let si = ["B", "kB", "MB", "GB", "TB", "PB"];
         assert_eq!(format_size(999, 1000.0, &si), "999 B");
@@ -236,5 +253,31 @@ mod tests {
     #[test]
     fn quoting_escapes_single_quotes() {
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
+    }
+
+    #[test]
+    fn an_escape_starts_an_argument() {
+        assert_eq!(split_command(r"\*.log foo"), ["*.log", "foo"]);
+        assert_eq!(split_command(r"\* foo"), ["*", "foo"]);
+        assert_eq!(split_command(r"a \ "), ["a", " "]);
+    }
+
+    #[test]
+    fn globs_with_many_stars_finish() {
+        assert!(glob_match("*a*B?", "xxabc"));
+        assert!(glob_match("*", "") && glob_match("a**", "a") && !glob_match("a?", "a"));
+        assert!(!glob_match("*.log", "a.logs"));
+        assert!(!glob_match(
+            &"*a".repeat(20).replace("**", "*").chars().chain(['b']).collect::<String>(),
+            &"a".repeat(200)
+        ));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn backslashes_in_unix_names_are_kept() {
+        // Deleting the remote file `a\b` must not delete `b` in `a`.
+        assert_eq!(posix(Path::new(r"/srv/a\b")), r"/srv/a\b");
+        assert_eq!(posix_join(Path::new(r"/srv/a\b"), "c"), Path::new(r"/srv/a\b/c"));
     }
 }

@@ -184,6 +184,10 @@ fn split_unescaped(input: &str, delim: char) -> Vec<String> {
     while let Some(c) = chars.next() {
         if c == '\\' && chars.peek() == Some(&delim) {
             parts.last_mut().expect("never empty").push(chars.next().expect("peeked"));
+        } else if c == '\\' && chars.peek() == Some(&'\\') {
+            // An escaped backslash does not escape what follows it.
+            chars.next();
+            parts.last_mut().expect("never empty").push_str(r"\\");
         } else if c == delim {
             parts.push(String::new());
         } else {
@@ -386,5 +390,10 @@ mod tests {
         let p = Pattern::parse("{n:1:2}").unwrap();
         let planned = plan(&p, &items, |t| two.iter().any(|s| s == t)).unwrap();
         assert_eq!(planned[Path::new("/d")].len(), 2);
+    }
+
+    #[test]
+    fn substitutes_backslashes() {
+        assert_eq!(rename(r"s/\\/-/", &[r"a\b"]), ["a-b"]);
     }
 }

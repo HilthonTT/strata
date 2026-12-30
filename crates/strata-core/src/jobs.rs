@@ -253,7 +253,10 @@ impl<E: Send + 'static> JobManager<E> {
         let notify = self.notify.clone();
         let wrap = self.wrap;
         thread::spawn(move || {
-            let state = match work(&job.progress) {
+            // A panic must not leave the job listed as running for ever.
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&job.progress)))
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("stopped by an internal error")));
+            let state = match result {
                 Ok(()) => JobState::Done,
                 // A cancel can surface wrapped in another error (an `io::Error`
                 // from a reader that checks it), so the flag decides.
@@ -327,10 +330,12 @@ mod tests {
             Ok(())
         });
         jobs.spawn("fail", |_| bail!("boom"));
-        let mut states: Vec<_> = (0..2).map(|_| rx.recv().unwrap()).collect();
+        jobs.spawn("panic", |_| panic!("a bug"));
+        let mut states: Vec<_> = (0..3).map(|_| rx.recv().unwrap()).collect();
         states.sort_by_key(|f| f.id);
         assert_eq!(states[0].state, JobState::Done);
         assert_eq!(states[1].state, JobState::Failed("boom".into()));
+        assert!(matches!(states[2].state, JobState::Failed(_)), "a panic ends the job");
     }
 
     #[test]

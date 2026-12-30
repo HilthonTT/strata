@@ -60,7 +60,7 @@ pub fn create_archive_with_password(
     let partial = target.with_file_name(format!(".{name}.part"));
     let result = File::create(&partial)
         .with_context(|| format!("creating {}", partial.display()))
-        .and_then(|file| write(format, BufWriter::new(file), items, password, progress));
+        .and_then(|file| write(format, BufWriter::new(file), items, &partial, password, progress));
     match result {
         Ok(()) => fs::rename(&partial, target).with_context(|| format!("creating {}", target.display())),
         Err(e) => {
@@ -74,26 +74,30 @@ fn write(
     format: ArchiveFormat,
     out: BufWriter<File>,
     items: &[PathBuf],
+    partial: &Path,
     password: Option<&str>,
     progress: &Progress,
 ) -> Result<()> {
+    // Compared against what is found in the folders, which may be spelled
+    // another way.
+    let partial = &fs::canonicalize(partial)?;
     match format {
         ArchiveFormat::Zip => {
             let mut zip = zip::ZipWriter::new(out);
             for item in items {
-                add_zip(&mut zip, item, &file_name(item)?, password, progress)?;
+                add_zip(&mut zip, item, &file_name(item)?, partial, password, progress)?;
                 progress.item_done();
             }
             zip.finish()?.flush()?;
         }
-        ArchiveFormat::Tar(Compression::None) => write_tar(out, items, progress)?.flush()?,
+        ArchiveFormat::Tar(Compression::None) => write_tar(out, items, partial, progress)?.flush()?,
         ArchiveFormat::Tar(Compression::Gzip) => {
-            write_tar(flate2::write::GzEncoder::new(out, flate2::Compression::default()), items, progress)?
+            write_tar(flate2::write::GzEncoder::new(out, flate2::Compression::default()), items, partial, progress)?
                 .finish()?
                 .flush()?
         }
         ArchiveFormat::Tar(Compression::Bzip2) => {
-            write_tar(bzip2::write::BzEncoder::new(out, bzip2::Compression::default()), items, progress)?
+            write_tar(bzip2::write::BzEncoder::new(out, bzip2::Compression::default()), items, partial, progress)?
                 .finish()?
                 .flush()?
         }
@@ -102,35 +106,49 @@ fn write(
     Ok(())
 }
 
+/// What `dir` holds, sorted, without the archive being written (`partial`),
+/// which can be inside a folder it packs.
+fn children(dir: &Path, partial: &Path) -> Result<Vec<PathBuf>> {
+    let mut children: Vec<_> = fs::read_dir(dir)?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    children.retain(|c| c.file_name() != partial.file_name() || !fs::canonicalize(c).is_ok_and(|c| c == partial));
+    children.sort();
+    Ok(children)
+}
+
 fn file_name(path: &Path) -> Result<String> {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).with_context(|| format!("no name: {}", path.display()))
 }
 
-fn write_tar<W: Write>(out: W, items: &[PathBuf], progress: &Progress) -> Result<W> {
+fn write_tar<W: Write>(out: W, items: &[PathBuf], partial: &Path, progress: &Progress) -> Result<W> {
     let mut tar = tar::Builder::new(out);
     tar.follow_symlinks(false);
     for item in items {
-        add_tar(&mut tar, item, Path::new(&file_name(item)?), progress)?;
+        add_tar(&mut tar, item, Path::new(&file_name(item)?), partial, progress)?;
         progress.item_done();
     }
     Ok(tar.into_inner()?)
 }
 
-fn add_tar<W: Write>(tar: &mut tar::Builder<W>, path: &Path, name: &Path, progress: &Progress) -> Result<()> {
+fn add_tar<W: Write>(
+    tar: &mut tar::Builder<W>,
+    path: &Path,
+    name: &Path,
+    partial: &Path,
+    progress: &Progress,
+) -> Result<()> {
     progress.check()?;
     let meta = fs::symlink_metadata(path)?;
     if meta.is_dir() {
         tar.append_dir(name, path)?;
-        let mut children: Vec<_> = fs::read_dir(path)?.filter_map(|e| e.ok().map(|e| e.path())).collect();
-        children.sort();
-        for child in children {
-            add_tar(tar, &child, &name.join(file_name(&child)?), progress)?;
+        for child in children(path, partial)? {
+            add_tar(tar, &child, &name.join(file_name(&child)?), partial, progress)?;
         }
     } else if meta.is_file() {
         progress.set_current(name.display().to_string());
         let mut header = tar::Header::new_gnu();
         header.set_metadata(&meta);
-        let reader = Counted { inner: File::open(path)?, progress };
+        // No more than the header says, should the file be growing.
+        let reader = Counted { inner: File::open(path)?.take(meta.len()), progress };
         tar.append_data(&mut header, name, reader).with_context(|| format!("adding {}", path.display()))?;
     } else {
         // Links and special files are stored as they are.
@@ -143,6 +161,7 @@ fn add_zip<W: Write + io::Seek>(
     zip: &mut zip::ZipWriter<W>,
     path: &Path,
     name: &str,
+    partial: &Path,
     password: Option<&str>,
     progress: &Progress,
 ) -> Result<()> {
@@ -164,10 +183,8 @@ fn add_zip<W: Write + io::Seek>(
     };
     if meta.is_dir() {
         zip.add_directory(format!("{name}/"), options)?;
-        let mut children: Vec<_> = fs::read_dir(path)?.filter_map(|e| e.ok().map(|e| e.path())).collect();
-        children.sort();
-        for child in children {
-            add_zip(zip, &child, &format!("{name}/{}", file_name(&child)?), password, progress)?;
+        for child in children(path, partial)? {
+            add_zip(zip, &child, &format!("{name}/{}", file_name(&child)?), partial, password, progress)?;
         }
     } else if meta.file_type().is_symlink() {
         let target = fs::read_link(path)?;
@@ -337,5 +354,31 @@ mod tests {
         assert!(create_archive(&items, &target, &p).is_err());
         assert!(!target.exists());
         assert!(!dir.path().join(".out.zip.part").exists());
+    }
+
+    #[test]
+    fn an_archive_does_not_hold_itself() {
+        for name in ["out.zip", "out.tar"] {
+            let (dir, items) = sample();
+            let target = dir.path().join("folder/inner").join(name);
+            create_archive(&items, &target, &Progress::default()).unwrap();
+            let archive = ArchiveVfs::open(&target).unwrap();
+            let held = archive.read_dir(Path::new("/folder/inner")).unwrap();
+            assert_eq!(held.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["a.txt"], "{name}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn files_longer_than_their_size_do_not_break_the_tar() {
+        // Like a log that grows meanwhile: its size says 0, yet it has data.
+        let (dir, mut items) = sample();
+        items.insert(0, PathBuf::from("/proc/version"));
+        let target = dir.path().join("out.tar");
+        create_archive(&items, &target, &Progress::default()).unwrap();
+        let archive = ArchiveVfs::open(&target).unwrap();
+        let mut text = String::new();
+        archive.reader(Path::new("/b.txt")).unwrap().read_to_string(&mut text).unwrap();
+        assert_eq!(text, "bravo!");
     }
 }

@@ -10,7 +10,7 @@ use anyhow::{bail, Result};
 
 use crate::compare;
 use crate::jobs::{Cancelled, Progress};
-use crate::ops::{copy_tree_with, tree_size, CopyOptions};
+use crate::ops::{can_copy, copy_tree_with, tree_size, CopyOptions};
 use crate::Vfs;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -140,7 +140,11 @@ pub fn apply(
                 Ok(())
             }),
             SyncStep::Replace(_) => src.0.stat(&from).and_then(|entry| {
-                // An unreadable source must not cost the destination its copy.
+                // A source that cannot be copied or read must not cost the
+                // destination its copy.
+                if !can_copy(src.0, dst.0, &entry) {
+                    bail!("links to folders and special files cannot be copied there");
+                }
                 if !entry.is_dir() {
                     drop(src.0.reader(&from)?);
                 }
@@ -172,7 +176,7 @@ fn join_rel(vfs: &dyn Vfs, root: &Path, rel: &str) -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::vfs::LocalVfs;
     use std::fs;
@@ -223,7 +227,7 @@ mod tests {
     /// The local disk without a trash, so tests remove items for good
     /// instead of filling the real trash.
     #[derive(Debug)]
-    struct NoTrash;
+    pub(crate) struct NoTrash;
 
     impl Vfs for NoTrash {
         fn scheme(&self) -> &'static str {
@@ -298,5 +302,20 @@ mod tests {
         );
         assert!(err.unwrap_err().to_string().starts_with("missing:"));
         assert!(b.join("sub/new").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_with_something_that_cannot_be_copied_keeps_the_destination() {
+        let (_dir, a, b) = tree();
+        std::os::unix::fs::symlink("sub", a.join("extra")).unwrap();
+        let opts = SyncOptions::default();
+        let p = Progress::default();
+        // A link to a folder is not copied to a remote.
+        let plan = plan((&LocalVfs, &a), (&NoTrash, &b), opts, &p).unwrap();
+        assert!(plan.steps.contains(&SyncStep::Replace("extra".into())));
+        let err = apply(&plan, (&LocalVfs, &a), (&NoTrash, &b), opts, &p, &Mutex::default()).unwrap_err();
+        assert!(err.to_string().starts_with("extra:"), "{err:#}");
+        assert!(b.join("extra").exists());
     }
 }

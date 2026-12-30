@@ -105,6 +105,8 @@ fn run(root: &Path, args: &[&str], paths: &[PathBuf]) -> Result<String> {
     let out = cmd
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", "true")
+        // A file named `*.txt` means itself, not every .txt file.
+        .env("GIT_LITERAL_PATHSPECS", "1")
         .stdin(Stdio::null())
         .output()
         .context("failed to run git")?;
@@ -159,10 +161,17 @@ pub fn discard(root: &Path, paths: &[PathBuf]) -> Result<()> {
 }
 
 /// `path` spelled the way git spells paths under `root`, which git gives
-/// with symlinks resolved and, on Windows, with forward slashes.
+/// with symlinks resolved and, on Windows, with forward slashes. A link at
+/// `path` itself is not followed: git tracks the link.
 fn canonical_in(root: &Path, path: &Path) -> PathBuf {
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let root_real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    if std::fs::canonicalize(path).is_ok_and(|p| p == root_real) {
+        return root.to_path_buf();
+    }
+    let path = match (path.parent().map(std::fs::canonicalize), path.file_name()) {
+        (Some(Ok(dir)), Some(name)) => dir.join(name),
+        _ => path.to_path_buf(),
+    };
     match path.strip_prefix(&root_real) {
         Ok(rel) => root.join(rel),
         Err(_) => path,
@@ -500,5 +509,55 @@ mod tests {
         assert!(log(root, std::slice::from_ref(&file)).unwrap().contains("first"));
         assert!(blame(root, &file).unwrap().contains("one"));
         assert!(stage(root, &[root.join("missing")]).unwrap_err().to_string().contains("missing"));
+    }
+
+    /// A repository with `files` committed.
+    #[cfg(unix)]
+    fn repo_with(files: &[(&str, &str)]) -> Option<(tempfile::TempDir, PathBuf)> {
+        if !crate::nas::which("git") {
+            return None;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        for args in [["init", "-q", "."], ["config", "user.email", "t@example.com"], ["config", "user.name", "Test"]] {
+            Command::new("git").arg("-C").arg(dir.path()).args(args).output().unwrap();
+        }
+        let root = repo_root(dir.path()).unwrap();
+        for (name, text) in files {
+            std::fs::write(root.join(name), text).unwrap();
+        }
+        stage(&root, std::slice::from_ref(&root)).unwrap();
+        commit(&root, "first").unwrap();
+        Some((dir, root))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn names_with_wildcards_only_mean_themselves() {
+        let Some((_dir, root)) = repo_with(&[("*.txt", "one"), ("notes.txt", "one")]) else { return };
+        for name in ["*.txt", "notes.txt"] {
+            std::fs::write(root.join(name), "changed").unwrap();
+        }
+        stage(&root, &[root.join("*.txt")]).unwrap();
+        assert_eq!(staged_count(&root).unwrap(), 1);
+        unstage(&root, &[root.join("*.txt")]).unwrap();
+        discard(&root, &[root.join("*.txt")]).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("*.txt")).unwrap(), "one");
+        assert_eq!(std::fs::read_to_string(root.join("notes.txt")).unwrap(), "changed", "another file's changes stay");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discards_changes_to_links() {
+        let Some((_dir, root)) = repo_with(&[("a", ""), ("b", "")]) else { return };
+        let link = root.join("link");
+        std::os::unix::fs::symlink("a", &link).unwrap();
+        stage(&root, std::slice::from_ref(&link)).unwrap();
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("b", &link).unwrap();
+        discard(&root, std::slice::from_ref(&link)).unwrap();
+        assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("a"));
+        std::fs::write(root.join("a"), "changed").unwrap();
+        discard(&root, std::slice::from_ref(&root)).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("a")).unwrap(), "", "the repository's own folder works too");
     }
 }

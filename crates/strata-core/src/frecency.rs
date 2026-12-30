@@ -79,8 +79,12 @@ impl Frecency {
         self.dirs.is_empty()
     }
 
-    /// Records a visit to `dir` at `now`.
+    /// Records a visit to `dir` at `now`. Folders whose path is not valid
+    /// UTF-8 are left out: JSON cannot hold them, so saving would fail.
     pub fn add(&mut self, dir: &Path, now: u64) {
+        if dir.to_str().is_none() {
+            return;
+        }
         match self.dirs.iter_mut().find(|d| d.path == dir) {
             Some(d) => {
                 d.rank += 1.0;
@@ -256,5 +260,18 @@ mod tests {
         std::fs::write(&file, "not json").unwrap();
         assert!(Frecency::load(&file).is_empty(), "a damaged file starts afresh");
         assert!(Frecency::load(&dir.path().join("missing.json")).is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_name_that_is_not_utf8_does_not_stop_saving() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("jumps.json");
+        let mut db = Frecency::default();
+        db.add(Path::new("/good"), NOW);
+        db.add(Path::new(std::ffi::OsStr::from_bytes(b"/caf\xe9")), NOW);
+        db.save(&file).unwrap();
+        assert_eq!(Frecency::load(&file).ranked(NOW), [PathBuf::from("/good")]);
     }
 }

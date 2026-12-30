@@ -87,11 +87,13 @@ impl TagDb {
 
     /// Removes `tag` (or every tag) from the paths. Returns how many changed.
     pub fn remove(&mut self, paths: &[PathBuf], tag: Option<&str>) -> Result<usize> {
+        let tag = tag.map(|t| t.trim().to_lowercase());
         let mut removed = 0;
         for path in paths {
             let Some(tags) = self.tags.get_mut(path) else { continue };
             let before = tags.len();
-            let dropped: Vec<String> = tags.iter().filter(|t| tag.is_none_or(|tag| *t == tag)).cloned().collect();
+            let dropped: Vec<String> =
+                tags.iter().filter(|t| tag.as_ref().is_none_or(|tag| *t == tag)).cloned().collect();
             tags.retain(|t| !dropped.contains(t));
             if tags.len() != before {
                 removed += 1;
@@ -143,8 +145,9 @@ impl TagDb {
         out
     }
 
-    /// Paths carrying every one of `tags`.
+    /// Paths carrying every one of `tags`, in any case.
     pub fn with_all(&self, tags: &[String]) -> HashSet<PathBuf> {
+        let tags: Vec<String> = tags.iter().map(|t| t.to_lowercase()).collect();
         self.tags.iter().filter(|(_, t)| tags.iter().all(|want| t.contains(want))).map(|(p, _)| p.clone()).collect()
     }
 
@@ -252,5 +255,15 @@ mod tests {
         db.add(&[real.clone(), dir.path().join("gone")], "green").unwrap();
         assert_eq!(db.prune().unwrap(), 1);
         assert_eq!(db.get(&real), ["green"]);
+    }
+
+    #[test]
+    fn tags_are_found_and_removed_in_any_case() {
+        let mut db = TagDb::in_memory();
+        let path = PathBuf::from("/x/a");
+        db.add(std::slice::from_ref(&path), "Todo").unwrap();
+        assert_eq!(db.with_all(&["Todo".into()]).len(), 1);
+        assert_eq!(db.remove(std::slice::from_ref(&path), Some("Todo")).unwrap(), 1);
+        assert!(db.get(&path).is_empty());
     }
 }

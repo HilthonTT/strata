@@ -755,18 +755,33 @@ pub fn which(program: &str) -> bool {
     found
 }
 
+fn parse_proc_mounts(text: &str) -> Vec<(String, PathBuf)> {
+    text.lines()
+        .filter_map(|l| {
+            let mut parts = l.split_whitespace().map(unescape_octal);
+            Some((parts.next()?, PathBuf::from(parts.next()?)))
+        })
+        .collect()
+}
+
+/// Undoes the `\040` style escapes the kernel uses for spaces, tabs,
+/// newlines and backslashes in `/proc/mounts`.
+fn unescape_octal(field: &str) -> String {
+    let mut out = String::with_capacity(field.len());
+    let mut rest = field;
+    while let Some(i) = rest.find('\\') {
+        out.push_str(&rest[..i]);
+        let code = rest.get(i + 1..i + 4).and_then(|code| u8::from_str_radix(code, 8).ok()).filter(u8::is_ascii);
+        out.push(code.map_or('\\', char::from));
+        rest = &rest[i + if code.is_some() { 4 } else { 1 }..];
+    }
+    out + rest
+}
+
 /// `(source, target)` pairs of currently mounted filesystems.
 fn read_mounts() -> Vec<(String, PathBuf)> {
     if let Ok(text) = std::fs::read_to_string("/proc/mounts") {
-        return text
-            .lines()
-            .filter_map(|l| {
-                let mut parts = l.split_whitespace();
-                let src = parts.next()?;
-                let target = parts.next()?.replace("\\040", " ");
-                Some((src.to_string(), PathBuf::from(target)))
-            })
-            .collect();
+        return parse_proc_mounts(&text);
     }
     // macOS / BSD: "//user@host/share on /Volumes/share (smbfs, ...)"
     Command::new("mount")
@@ -908,5 +923,14 @@ mod tests {
         let steps = diagnose(&c);
         assert_eq!(steps[0].status, StepStatus::Fail);
         assert_eq!(steps[1].status, StepStatus::Skipped);
+    }
+
+    #[test]
+    fn proc_mounts_escapes_are_undone() {
+        let text = "//nas/My\\040Media /mnt/a\\040b cifs rw 0 0\n/dev/sdb1 /mnt/x\\134y\\011é ext4 rw 0 0\n";
+        let mounts = parse_proc_mounts(text);
+        assert_eq!(mounts[0], ("//nas/My Media".into(), PathBuf::from("/mnt/a b")));
+        assert_eq!(mount_source(&mounts[0].0), Some(("nas".into(), "my media".into())));
+        assert_eq!(mounts[1].1, PathBuf::from("/mnt/x\\y\té"));
     }
 }

@@ -1,7 +1,7 @@
 //! File transfers and deletion that work across any pair of [`Vfs`] backends.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -150,10 +150,15 @@ impl Transfer {
         let same = same_vfs(&self.src, &self.dst);
         let earlier: Vec<(PathBuf, PathBuf)> = self.targets.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let copier = Copier::new(&*self.src, &*self.dst, progress, &self.options);
+        let listed: HashSet<&Path> = self.sources.iter().map(PathBuf::as_path).collect();
         for source in &self.sources {
             progress.check()?;
+            if self.mode == TransferMode::Move && gone_with_folder(&*self.src, &listed, source) {
+                progress.item_done();
+                continue;
+            }
             let entry = self.src.stat(source)?;
-            if same && self.dest_dir.starts_with(source) && entry.is_dir() {
+            if same && self.goes_into_itself(&entry) {
                 bail!("cannot {} a directory into itself", self.verb());
             }
             let resumed = earlier.iter().find(|(s, _)| s == source).map(|(_, t)| t.clone());
@@ -167,14 +172,19 @@ impl Transfer {
                     target
                 }
             };
-            if same && self.mode == TransferMode::Move && self.src.rename(source, &target).is_ok() {
-                progress.add_bytes(tree_size(&*self.src, &entry, progress).unwrap_or(0) * weight);
-                record(source, &target);
-                progress.item_done();
-                continue;
+            if same && self.mode == TransferMode::Move {
+                // Measured first: afterwards there is nothing left at `source`.
+                let size = tree_size(&*self.src, &entry, progress).unwrap_or(0);
+                if self.src.rename(source, &target).is_ok() {
+                    progress.add_bytes(size * weight);
+                    record(source, &target);
+                    progress.item_done();
+                    continue;
+                }
             }
             copier.tree(&entry, &target, resumed.is_some())?;
             if self.mode == TransferMode::Move {
+                copier.check_complete()?;
                 progress.set_current(format!("removing {}", entry.name));
                 self.src.remove_all(source)?;
             }
@@ -182,6 +192,18 @@ impl Transfer {
             progress.item_done();
         }
         Ok(())
+    }
+
+    /// Whether the destination is inside `source`, also when it is reached
+    /// through a symbolic link.
+    fn goes_into_itself(&self, source: &Entry) -> bool {
+        if self.dest_dir.starts_with(&source.path) && source.is_dir() {
+            return true;
+        }
+        source.kind == EntryKind::Dir
+            && self.dst.is_local()
+            && std::fs::canonicalize(&self.dest_dir)
+                .is_ok_and(|dir| dir.starts_with(real_path(&*self.src, &source.path)))
     }
 
     fn verb(&self) -> &'static str {
@@ -213,7 +235,7 @@ impl Transfer {
             .iter()
             .filter_map(|source| {
                 let name = source.file_name()?.to_string_lossy().into_owned();
-                let target = self.dst.join(&self.dest_dir, &name);
+                let target = target_in(&*self.src, source, &name, &*self.dst, &self.dest_dir);
                 if self.onto_itself(source, &target) {
                     return None;
                 }
@@ -225,7 +247,9 @@ impl Transfer {
     }
 
     fn onto_itself(&self, source: &Path, target: &Path) -> bool {
-        same_vfs(&self.src, &self.dst) && target == source && self.mode == TransferMode::Move
+        self.mode == TransferMode::Move
+            && same_vfs(&self.src, &self.dst)
+            && real_path(&*self.dst, target) == real_path(&*self.src, source)
     }
 
     /// What to do about `source` clashing with `existing`: its own answer
@@ -235,10 +259,13 @@ impl Transfer {
     /// both instead.
     pub fn decision(&self, source: &Entry, existing: &Entry) -> Conflict {
         let policy = self.resolutions.per_source.get(&source.path).copied().unwrap_or(self.conflict);
+        let holds_source = || {
+            same_vfs(&self.src, &self.dst)
+                && (source.path.starts_with(&existing.path)
+                    || real_path(&*self.src, &source.path).starts_with(real_path(&*self.dst, &existing.path)))
+        };
         match resolve(policy, source, existing) {
-            Conflict::Overwrite if same_vfs(&self.src, &self.dst) && source.path.starts_with(&existing.path) => {
-                Conflict::KeepBoth
-            }
+            Conflict::Overwrite if holds_source() => Conflict::KeepBoth,
             other => other,
         }
     }
@@ -258,7 +285,7 @@ impl Transfer {
                     return Some((source.clone(), target.clone()));
                 }
                 let name = source.file_name()?.to_string_lossy().into_owned();
-                let target = self.dst.join(&self.dest_dir, &name);
+                let target = target_in(&*self.src, source, &name, &*self.dst, &self.dest_dir);
                 let Ok(existing) = self.dst.stat(&target) else {
                     return Some((source.clone(), target));
                 };
@@ -281,7 +308,7 @@ impl Transfer {
     /// Resolves the destination path for a top-level source, honouring the
     /// conflict policy. `None` means skip.
     fn target_for(&self, entry: &Entry) -> Result<Option<PathBuf>> {
-        let target = self.dst.join(&self.dest_dir, &entry.name);
+        let target = target_in(&*self.src, &entry.path, &entry.name, &*self.dst, &self.dest_dir);
         let Ok(existing) = self.dst.stat(&target) else {
             return Ok(Some(target));
         };
@@ -305,6 +332,41 @@ impl Transfer {
                 Ok(Some(self.dst.join(&self.dest_dir, &name)))
             }
         }
+    }
+}
+
+/// `path` with the symbolic links leading to it resolved, so an item reached
+/// two ways compares equal. The item itself is not followed.
+fn real_path(vfs: &dyn Vfs, path: &Path) -> PathBuf {
+    let resolved = match (path.parent(), path.file_name()) {
+        (Some(dir), Some(name)) if vfs.is_local() => std::fs::canonicalize(dir).ok().map(|dir| dir.join(name)),
+        _ => None,
+    };
+    resolved.unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Where the item at `path`, called `name`, goes in `dir`. Between local
+/// disks its exact name is kept, even when it is not valid UTF-8.
+fn target_in(src: &dyn Vfs, path: &Path, name: &str, dst: &dyn Vfs, dir: &Path) -> PathBuf {
+    match path.file_name().filter(|_| src.is_local() && dst.is_local()) {
+        Some(name) => dir.join(name),
+        None => dst.join(dir, name),
+    }
+}
+
+/// Whether `path` is gone because a folder holding it, also in `listed`,
+/// was moved or deleted before it.
+fn gone_with_folder(vfs: &dyn Vfs, listed: &HashSet<&Path>, path: &Path) -> bool {
+    path.ancestors().skip(1).any(|dir| listed.contains(dir)) && !vfs.exists(path)
+}
+
+/// Whether copying `entry` creates anything: special files are left out, and
+/// so are links to directories unless both sides are local.
+pub(crate) fn can_copy(src: &dyn Vfs, dst: &dyn Vfs, entry: &Entry) -> bool {
+    match entry.kind {
+        EntryKind::Other => false,
+        EntryKind::Symlink { to_dir: true } => src.is_local() && dst.is_local(),
+        _ => true,
     }
 }
 
@@ -333,12 +395,23 @@ struct Copier<'a> {
     options: &'a CopyOptions,
     /// Shared by every file, so the limit holds for the whole job.
     throttle: RefCell<Option<Throttle>>,
+    /// The last item left out (see [`can_copy`]).
+    skipped: RefCell<Option<PathBuf>>,
 }
 
 impl<'a> Copier<'a> {
     fn new(src: &'a dyn Vfs, dst: &'a dyn Vfs, progress: &'a Progress, options: &'a CopyOptions) -> Self {
         let throttle = RefCell::new(options.bandwidth_limit.map(Throttle::new));
-        Self { src, dst, progress, options, throttle }
+        Self { src, dst, progress, options, throttle, skipped: RefCell::default() }
+    }
+
+    /// Fails when anything was left out, so a move does not delete the only
+    /// copy of it.
+    fn check_complete(&self) -> Result<()> {
+        match self.skipped.take() {
+            Some(path) => bail!("{} cannot be copied there, so the original was kept", path.display()),
+            None => Ok(()),
+        }
     }
 
     /// Copies `entry` to `target`; with `resume`, into a partial earlier
@@ -357,6 +430,9 @@ impl<'a> Copier<'a> {
                 return Ok(());
             }
         }
+        if !can_copy(src, dst, entry) {
+            self.skipped.replace(Some(entry.path.clone()));
+        }
         let existing = if resume { dst.stat(target).ok() } else { None };
         match entry.kind {
             EntryKind::Dir => {
@@ -364,9 +440,11 @@ impl<'a> Copier<'a> {
                     dst.create_dir(target)?;
                 }
                 for child in src.read_dir(&entry.path)? {
-                    let child_target = dst.join(target, &child.name);
+                    let child_target = target_in(src, &child.path, &child.name, dst, target);
                     self.tree(&child, &child_target, resume)?;
                 }
+                // Last, as the folder may not be writable.
+                self.copy_mode(entry, target);
             }
             EntryKind::Symlink { .. } if existing.as_ref().is_some_and(Entry::is_symlink) => {}
             EntryKind::Symlink { .. } if src.is_local() && dst.is_local() => {
@@ -389,10 +467,23 @@ impl<'a> Copier<'a> {
                 if let Some(hasher) = hasher {
                     self.check_copy(entry, target, &hex(&hasher.finalize()))?;
                 }
+                if entry.kind == EntryKind::File {
+                    self.copy_mode(entry, target);
+                }
             }
             EntryKind::Other => {}
         }
         Ok(())
+    }
+
+    /// Gives a copy on the local disk the permissions of the original, where
+    /// known: scripts stay executable and private files private.
+    fn copy_mode(&self, entry: &Entry, target: &Path) {
+        let Some(mode) = entry.mode.map(|m| m & 0o777).filter(|m| *m != 0 && self.dst.is_local()) else { return };
+        // Bits such as a setgid inherited from the parent folder stay.
+        let special = self.dst.stat(target).ok().and_then(|e| e.mode).unwrap_or(0) & 0o7000;
+        // Best effort: some filesystems have no permissions.
+        let _ = self.dst.set_mode(target, special | mode);
     }
 
     /// Whether a file found at `target` when resuming (with the right size)
@@ -451,7 +542,10 @@ pub fn relocate(src: &VfsRef, from: &Path, dst: &VfsRef, to: &Path, progress: &P
         return Ok(());
     }
     let entry = src.stat(from)?;
-    copy_tree(&**src, &entry, &**dst, to, progress)?;
+    let options = CopyOptions::default();
+    let copier = Copier::new(&**src, &**dst, progress, &options);
+    copier.tree(&entry, to, false)?;
+    copier.check_complete()?;
     src.remove_all(from)
 }
 
@@ -555,8 +649,13 @@ fn restore_items(chosen: Vec<crate::trash::TrashedItem>) -> Result<usize> {
 /// Deletes items, using the trash when requested and supported.
 pub fn delete(vfs: &VfsRef, paths: &[PathBuf], use_trash: bool, progress: &Progress) -> Result<()> {
     progress.total_items.store(paths.len(), Ordering::Relaxed);
+    let listed: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
     for path in paths {
         progress.check()?;
+        if gone_with_folder(&**vfs, &listed, path) {
+            progress.item_done();
+            continue;
+        }
         progress.set_current(path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
         if use_trash {
             vfs.trash(path)?;
@@ -1045,5 +1144,157 @@ mod tests {
         fs::create_dir_all(sub.join("y")).unwrap();
         delete(&local(), std::slice::from_ref(&sub), false, &Progress::default()).unwrap();
         assert!(!sub.exists());
+    }
+
+    fn plain(mode: TransferMode, src: VfsRef, sources: Vec<PathBuf>, dst: VfsRef, dest_dir: &Path) -> Transfer {
+        let mut t = verified(mode, src, sources, dst, dest_dir);
+        t.options = CopyOptions::default();
+        t
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moves_keep_the_source_of_items_that_were_not_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        fs::create_dir_all(src.join("real")).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        std::os::unix::fs::symlink("real", src.join("link")).unwrap();
+        let dest = dir.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+        // Links to folders cannot be copied to a remote.
+        let remote: VfsRef = Arc::new(crate::sync::tests::NoTrash);
+        let err = plain(TransferMode::Move, local(), vec![src.clone()], remote.clone(), &dest)
+            .run(&Progress::default())
+            .unwrap_err();
+        assert!(err.to_string().contains("link"), "{err:#}");
+        assert!(src.join("link").is_symlink() && src.join("a.txt").exists(), "the source is kept");
+        assert!(relocate(&local(), &src, &remote, &dir.path().join("other"), &Progress::default()).is_err());
+        assert!(src.join("link").is_symlink());
+
+        // Nor can sockets be copied to another filesystem.
+        let sock = dir.path().join("sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let other: VfsRef = Arc::new(Corrupting);
+        let t = plain(TransferMode::Move, other.clone(), vec![sock.clone()], other, &dest);
+        assert!(t.run(&Progress::default()).is_err());
+        assert!(sock.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_copy_into_itself_through_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a");
+        fs::create_dir_all(src.join("b")).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(src.join("b"), &link).unwrap();
+        let t = plain(TransferMode::Copy, local(), vec![src.clone()], local(), &link);
+        let err = t.run(&Progress::default()).unwrap_err();
+        assert!(err.to_string().contains("into itself"), "{err:#}");
+        assert_eq!(fs::read_dir(src.join("b")).unwrap().count(), 0, "nothing was copied");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn overwrite_through_a_link_never_replaces_the_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        fs::create_dir(&real).unwrap();
+        fs::write(real.join("x"), "keep").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        // `link/x` is `real/x`: replacing it would trash the source.
+        let mut t = plain(TransferMode::Copy, local(), vec![real.join("x")], local(), &link);
+        t.conflict = Conflict::Overwrite;
+        let (source, existing) = (local().stat(&real.join("x")).unwrap(), local().stat(&link.join("x")).unwrap());
+        assert_eq!(t.decision(&source, &existing), Conflict::KeepBoth);
+        // Moving it there leaves it where it is.
+        t.mode = TransferMode::Move;
+        t.conflict = Conflict::KeepBoth;
+        assert!(t.clashes().is_empty());
+        t.run(&Progress::default()).unwrap();
+        assert_eq!(fs::read_dir(&real).unwrap().count(), 1);
+        assert_eq!(fs::read_to_string(real.join("x")).unwrap(), "keep");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copies_keep_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        fs::create_dir(&src).unwrap();
+        let chmod = |p: &Path, mode| fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
+        for (name, mode) in [("run.sh", 0o755), ("secret", 0o600), ("locked", 0o444)] {
+            fs::write(src.join(name), "x").unwrap();
+            chmod(&src.join(name), mode);
+        }
+        chmod(&src, 0o700);
+        let dest = dir.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+        plain(TransferMode::Copy, local(), vec![src], local(), &dest).run(&Progress::default()).unwrap();
+        let mode = |p: &str| fs::metadata(dest.join(p)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode("src/run.sh"), 0o755);
+        assert_eq!(mode("src/secret"), 0o600);
+        assert_eq!(mode("src/locked"), 0o444);
+        assert_eq!(mode("src"), 0o700);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn names_that_are_not_utf8_stay_apart() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        fs::create_dir(&src).unwrap();
+        // Both read as "a\u{fffd}" when converted to text.
+        let names = [OsStr::from_bytes(b"a\xfe"), OsStr::from_bytes(b"a\xff")];
+        for name in names {
+            fs::write(src.join(name), name.as_bytes()).unwrap();
+        }
+        let dest = dir.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+        let sources = vec![src.clone(), src.join(names[0]), src.join(names[1])];
+        plain(TransferMode::Copy, local(), sources, local(), &dest).run(&Progress::default()).unwrap();
+        for name in names {
+            assert_eq!(fs::read(dest.join("src").join(name)).unwrap(), name.as_bytes());
+            assert_eq!(fs::read(dest.join(name)).unwrap(), name.as_bytes());
+        }
+    }
+
+    #[test]
+    fn renamed_folders_count_their_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("f"), "0123456789").unwrap();
+        let dest = dir.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+        let p = Progress::default();
+        plain(TransferMode::Move, local(), vec![src], local(), &dest).run(&p).unwrap();
+        assert_eq!(p.done_bytes.load(Ordering::Relaxed), 10);
+    }
+
+    #[test]
+    fn items_inside_a_folder_already_handled_are_not_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, last) = (dir.path().join("folder"), dir.path().join("last"));
+        let make = || {
+            fs::create_dir(&folder).unwrap();
+            fs::write(folder.join("inside"), "x").unwrap();
+            fs::write(&last, "x").unwrap();
+        };
+        make();
+        // A tree view can mark a folder along with something in it.
+        let paths = vec![folder.clone(), folder.join("inside"), last.clone()];
+        delete(&local(), &paths, false, &Progress::default()).unwrap();
+        assert!(!folder.exists() && !last.exists());
+        make();
+        let dest = dir.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+        plain(TransferMode::Move, local(), paths, local(), &dest).run(&Progress::default()).unwrap();
+        assert!(dest.join("folder/inside").exists() && dest.join("last").exists());
     }
 }

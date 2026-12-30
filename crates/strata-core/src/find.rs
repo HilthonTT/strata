@@ -165,10 +165,7 @@ impl Query {
                 return false;
             }
         }
-        if self.empty && !is_empty(entry) {
-            return false;
-        }
-        true
+        !self.empty || is_empty(entry)
     }
 }
 
