@@ -234,7 +234,10 @@ impl App {
                 transfer_ops(mode, &src, &dst, done, &replaced, since)
             }
             PendingUndo::Trash { paths, since } if *state == JobState::Done => vec![UndoOp::Trashed { paths, since }],
-            PendingUndo::Trash { .. } => Vec::new(),
+            PendingUndo::Trash { mut paths, since } => {
+                paths.retain(|p| p.symlink_metadata().is_err());
+                (!paths.is_empty()).then_some(UndoOp::Trashed { paths, since }).into_iter().collect()
+            }
             // Like transfers, whatever part of the job happened is undoable.
             PendingUndo::Mode { vfs, log } => {
                 let changes = std::mem::take(&mut *log.lock().unwrap_or_else(|e| e.into_inner()));
@@ -429,5 +432,18 @@ mod tests {
         assert_eq!(mode(), 0o644, "undo restores the old mode");
         redo.run(&Progress::default()).unwrap();
         assert_eq!(mode(), 0o755, "redo applies the new mode again");
+    }
+
+    #[test]
+    fn what_a_failed_trash_job_did_can_be_undone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (gone, kept) = (dir.path().join("gone"), dir.path().join("kept"));
+        std::fs::write(&kept, "x").unwrap();
+        let mut app = crate::app::test_app(&[dir.path()]);
+        let pending = PendingUndo::Trash { paths: vec![gone.clone(), kept], since: SystemTime::now() };
+        app.track_job(u64::MAX, "trash 2 item(s)".into(), pending);
+        app.job_finished_for_undo(u64::MAX, &JobState::Failed("no space".into()));
+        let entry = app.undo.entries.last().expect("an undo entry");
+        assert!(matches!(&entry.ops[..], [UndoOp::Trashed { paths, .. }] if *paths == [gone]));
     }
 }

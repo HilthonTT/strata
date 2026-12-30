@@ -15,7 +15,7 @@ use ratatui_image::{FilterType, Resize};
 use strata_config::Theme;
 use strata_core::sort::{sort_entries, SortOptions};
 use strata_core::util::human_size;
-use strata_core::{Entry, VfsRef};
+use strata_core::{Entry, EntryKind, VfsRef};
 
 use super::highlight::Highlighter;
 use super::preview_data;
@@ -103,6 +103,9 @@ impl PreviewJob {
                 }
                 Err(e) => PreviewContent::Error(format!("{e:#}")),
             };
+        }
+        if is_special(&self.vfs, entry) {
+            return PreviewContent::Text(vec!["(not a regular file)".into()]);
         }
         if let Some(picker) = self.picker.as_ref().filter(|_| is_image(entry) && entry.size <= MAX_IMAGE_BYTES) {
             return match load_image(&self.vfs, &entry.path, picker, self.size) {
@@ -291,6 +294,17 @@ impl PreviewJob {
 /// Rows the picture of a media preview gets above its `lines`.
 pub fn media_image_height(area_height: u16, lines: usize) -> u16 {
     area_height.saturating_sub(lines as u16 + 1)
+}
+
+/// A pipe, socket or device, or a local link to one. Opening those can wait
+/// forever, take their data or act on hardware.
+pub fn is_special(vfs: &VfsRef, entry: &Entry) -> bool {
+    let link = || vfs.local_path(&entry.path).and_then(|p| std::fs::metadata(p).ok());
+    match entry.kind {
+        EntryKind::Other => true,
+        EntryKind::Symlink { to_dir: false } => link().is_some_and(|m| !m.is_file()),
+        _ => false,
+    }
 }
 
 fn looks_binary(buf: &[u8]) -> bool {

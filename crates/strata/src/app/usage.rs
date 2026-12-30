@@ -247,7 +247,7 @@ impl App {
     }
 
     /// Shows a local file in the files view, leaving a remote filesystem.
-    fn reveal_local(&mut self, path: PathBuf) {
+    pub(super) fn reveal_local(&mut self, path: PathBuf) {
         let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return };
         let name = name.to_string_lossy().into_owned();
         self.cd_local(dir.to_path_buf());

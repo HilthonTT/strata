@@ -107,7 +107,7 @@ impl App {
             if i == self.tab {
                 session.tab = session.tabs.len();
             }
-            let active = active.min(saved.len() - 1);
+            let active = panels.iter().take(active).filter(|p| p.vfs.is_local()).count().min(saved.len() - 1);
             session.tabs.push(SavedTab { active, panels: saved });
         }
         (!session.tabs.is_empty()).then_some(session)
@@ -252,5 +252,22 @@ pub(super) mod tests {
         let sort = serde_json::to_string(&SortKey::Name).unwrap();
         let json = json.replace("\"Name\"", &sort);
         assert_eq!(serde_json::from_str::<Session>(&json).unwrap(), session_of(&["/a"]));
+    }
+
+    #[test]
+    fn the_focused_panel_is_counted_without_remote_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in ["a", "b"] {
+            std::fs::create_dir(dir.path().join(n)).unwrap();
+        }
+        let archive = crate::app::test_archive(dir.path(), &["x"]);
+        let mut app = crate::app::test_app(&[&dir.path().join("a"), &dir.path().join("b")]);
+        app.panels.truncate(2);
+        let remote = app.make_panel(archive, "/".into(), SortOptions::default(), false);
+        app.panels.insert(0, remote);
+        app.active = 1;
+        let session = app.capture_session().unwrap();
+        assert_eq!(session.tabs[0].panels.len(), 2);
+        assert_eq!(session.tabs[0].active, 0, "a was focused");
     }
 }

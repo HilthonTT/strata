@@ -127,6 +127,9 @@ impl InputState {
         while start > 0 && chars[start - 1] == ' ' {
             start -= 1;
         }
+        while start > 0 && chars[start - 1] == '/' {
+            start -= 1;
+        }
         while start > 0 && chars[start - 1] != ' ' && chars[start - 1] != '/' {
             start -= 1;
         }
@@ -481,5 +484,16 @@ mod tests {
         assert_eq!(p.cursor, 19, "page down stops at the end");
         p.move_by(-30);
         assert_eq!(p.cursor, 0, "page up stops at the start");
+    }
+
+    #[test]
+    fn deleting_words_steps_over_slashes() {
+        let mut input = InputState::new("", "cd src/app/", InputPurpose::Filter);
+        input.delete_word();
+        assert_eq!(input.value, "cd src/");
+        input.delete_word();
+        assert_eq!(input.value, "cd ");
+        input.delete_word();
+        assert_eq!((input.value.as_str(), input.cursor), ("", 0));
     }
 }

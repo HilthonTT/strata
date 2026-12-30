@@ -84,6 +84,12 @@ impl App {
             return self.error("links must be on the same filesystem as what they point to");
         }
         let sources = clip.paths.clone();
+        // The system follows `..` from where a folder really is, which is not
+        // its path here when it was entered through a link.
+        let real = |p: &Path| match vfs.is_local() {
+            true => std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()),
+            false => p.to_path_buf(),
+        };
         let mut created = Vec::new();
         let mut errors = Vec::new();
         for source in &sources {
@@ -92,21 +98,26 @@ impl App {
             let link = vfs.join(&cwd, &name);
             let result = match kind {
                 LinkKind::Absolute => vfs.symlink(source, &link),
-                LinkKind::Relative => vfs.symlink(&relative_path(source, &cwd), &link),
+                LinkKind::Relative => {
+                    let target = match (source.parent(), source.file_name()) {
+                        (Some(dir), Some(name)) => real(dir).join(name),
+                        _ => source.clone(),
+                    };
+                    vfs.symlink(&relative_path(&target, &real(&cwd)), &link)
+                }
                 LinkKind::Hard => vfs.hard_link(source, &link),
             };
             match result {
-                Ok(()) => created.push((name, link)),
+                Ok(()) => created.push(link),
                 Err(e) => errors.push(format!("{e:#}")),
             }
         }
         self.panel_mut().reload();
-        if let Some((name, _)) = created.first() {
-            let name = name.clone();
-            self.panel_mut().focus_name(&name);
+        if let Some(link) = created.first() {
+            self.panel_mut().focus_path(link);
         }
         let count = created.len();
-        let ops = created.into_iter().map(|(_, path)| UndoOp::Created { vfs: vfs.clone(), path }).collect();
+        let ops = created.into_iter().map(|path| UndoOp::Created { vfs: vfs.clone(), path }).collect();
         let what = if kind == LinkKind::Hard { "hard link" } else { "link" };
         self.push_undo(format!("{what} {count} item(s)"), ops);
         match errors.first() {
@@ -192,7 +203,9 @@ impl App {
                 let Some(entry) = marked.first().or(p.hovered()) else { return };
                 let other = &self.panels[(self.active + 1) % self.panels.len()];
                 let namesake = other.vfs.join(&other.cwd, &entry.name);
-                let right = if other.hovered().is_some_and(|e| e.name == entry.name) || other.vfs.exists(&namesake) {
+                let right = if let Some(e) = other.hovered().filter(|e| e.name == entry.name) {
+                    e.path.clone()
+                } else if other.vfs.exists(&namesake) {
                     namesake
                 } else if let Some(e) = other.hovered() {
                     e.path.clone()
@@ -416,7 +429,7 @@ impl App {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 self.push_undo(format!("restore {name}"), vec![UndoOp::Created { vfs: local, path: path.clone() }]);
                 self.reload_all();
-                self.reveal(path.clone());
+                self.reveal_local(path.clone());
                 match known {
                     true => self.info(format!("restored {}", short_path(&path))),
                     false => self.info(format!("origin unknown: restored to {}", short_path(&path))),
@@ -618,5 +631,43 @@ mod tests {
         assert_eq!(parse_algo("SHA-256"), Some(HashAlgo::Sha256));
         assert_eq!(parse_algo("md5"), Some(HashAlgo::Md5));
         assert_eq!(parse_algo("crc32"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relative_links_work_in_folders_entered_through_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("real/deep")).unwrap();
+        std::fs::write(root.join("file"), "x").unwrap();
+        std::os::unix::fs::symlink(root.join("real/deep"), root.join("link")).unwrap();
+        let mut app = crate::app::test_app(&[&root]);
+        let clip = super::super::Clipboard {
+            vfs: app.local.clone(),
+            paths: vec![root.join("file")],
+            mode: TransferMode::Copy,
+        };
+        app.clipboard = Some(clip);
+        assert!(app.panel_mut().cd(root.join("link")));
+        app.paste_links(LinkKind::Relative);
+        assert_eq!(std::fs::read_to_string(root.join("link/file")).unwrap(), "x");
+    }
+
+    #[test]
+    fn compare_uses_the_hovered_namesake_inside_a_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::create_dir_all(root.join("b/sub")).unwrap();
+        std::fs::write(root.join("a/x.txt"), "").unwrap();
+        std::fs::write(root.join("b/sub/x.txt"), "").unwrap();
+        let mut app = crate::app::test_app(&[&root.join("a"), &root.join("b")]);
+        app.config.general.diff_tool = "diff".into();
+        app.panels[1].set_tree(true);
+        app.panels[1].toggle_expand();
+        app.panels[1].move_by(1);
+        app.compare();
+        let Some(External::Run { argv, .. }) = &app.external else { panic!("no diff was started") };
+        assert_eq!(argv[2], root.join("b/sub/x.txt").to_string_lossy());
     }
 }

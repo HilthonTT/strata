@@ -163,7 +163,11 @@ impl App {
             }
             None => {}
         }
-        // Keep the live filter and the rename preview in sync with what is typed.
+        self.sync_typed();
+    }
+
+    /// Keeps the live filter and the rename preview in sync with what is typed.
+    fn sync_typed(&mut self) {
         if let Some(Overlay::Input(input)) = &mut self.overlay {
             if matches!(input.purpose, InputPurpose::RenamePattern(_)) {
                 super::rename_pattern::update_preview(input);
@@ -255,8 +259,10 @@ impl App {
             Some(Overlay::Picker(p)) => {
                 p.query.push_str(text.trim());
                 p.refilter();
+                self.on_picker_moved();
             }
             _ => {}
         }
+        self.sync_typed();
     }
 }

@@ -285,10 +285,7 @@ impl App {
             ToggleHidden => {
                 let show = !self.panel().show_hidden;
                 self.config.general.show_hidden = show;
-                for p in &mut self.panels {
-                    p.show_hidden = show;
-                    p.refilter();
-                }
+                self.panels.iter_mut().for_each(|p| p.set_show_hidden(show));
                 self.info(if show { "showing hidden files" } else { "hiding hidden files" });
             }
             ToggleGitignored => {
@@ -550,9 +547,12 @@ impl App {
     // --- clipboard & transfers ------------------------------------------------
 
     fn yank(&mut self, mode: TransferMode) {
-        let paths = self.panel().targets();
+        let mut paths = self.panel().targets();
         if paths.is_empty() {
             return;
+        }
+        if mode == TransferMode::Move {
+            paths = outermost(paths);
         }
         let verb = if mode == TransferMode::Copy { "copied" } else { "cut" };
         self.info(format!("{verb} {} item(s)", paths.len()));
@@ -590,9 +590,12 @@ impl App {
         if self.panels.len() < 2 {
             return self.notify("open a second panel first (n)", Level::Warn);
         }
-        let sources = self.panel().targets();
+        let mut sources = self.panel().targets();
         if sources.is_empty() {
             return;
+        }
+        if mode == TransferMode::Move {
+            sources = outermost(sources);
         }
         let other = &self.panels[(self.active + 1) % self.panels.len()];
         if other.vfs.read_only() {
@@ -717,7 +720,7 @@ impl App {
     }
 
     fn delete(&mut self, permanent: bool) {
-        let paths = self.panel().targets();
+        let paths = outermost(self.panel().targets());
         if paths.is_empty() {
             return;
         }
@@ -879,6 +882,18 @@ impl App {
         }
         p.resort();
     }
+}
+
+/// Sorted `paths` without those inside another one: a tree or flat listing can
+/// mark a folder and its contents, which are gone once the folder is.
+pub(super) fn outermost(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::with_capacity(paths.len());
+    for path in paths {
+        if !out.last().is_some_and(|folder| path.starts_with(folder)) {
+            out.push(path);
+        }
+    }
+    out
 }
 
 /// `~/projects/x` instead of `/home/me/projects/x`.

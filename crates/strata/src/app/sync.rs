@@ -75,7 +75,13 @@ impl App {
         if dst.read_only() {
             return self.notify("archives are read-only: sync into a folder instead", Level::Warn);
         }
-        if same_vfs(&src, &dst) && (src_dir.starts_with(&dst_dir) || dst_dir.starts_with(&src_dir)) {
+        // Folders entered through a link can be nested without looking it.
+        let real = |p: &Path| match src.is_local() {
+            true => std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()),
+            false => p.to_path_buf(),
+        };
+        let (from, to) = (real(&src_dir), real(&dst_dir));
+        if same_vfs(&src, &dst) && (from.starts_with(&to) || to.starts_with(&from)) {
             return self.error("cannot sync a folder with itself, or with a folder inside it");
         }
         let tx = self.tx.clone();
@@ -189,5 +195,21 @@ mod tests {
         assert_eq!(summary(&plan), "copy 2 and delete 1 (2.0 KiB)");
         let plan = SyncPlan { steps: vec![SyncStep::Replace("a".into())], ..Default::default() };
         assert_eq!(summary(&plan), "replace 1");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_do_not_hide_that_folders_are_nested() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("data/backup")).unwrap();
+        std::os::unix::fs::symlink(root.join("data/backup"), root.join("link")).unwrap();
+        let mut app = crate::app::test_app(&[&root.join("data"), &root]);
+        // Entered through the link, so its path says nothing about data.
+        assert!(app.panels[1].cd(root.join("link")));
+        app.panels.truncate(2);
+        app.sync_command("--mirror");
+        let last = app.notifications.last().map(|n| n.message.clone()).unwrap_or_default();
+        assert!(last.contains("cannot sync a folder"), "{last}");
     }
 }

@@ -103,6 +103,8 @@ pub struct Panel {
     /// `hide_gitignored` is on.
     ignored: HashSet<PathBuf>,
     pub visual_anchor: Option<usize>,
+    /// The item on that row, to find it again when rows change.
+    anchor_path: Option<PathBuf>,
     pub error: Option<String>,
     /// Places to go back to, the latest last; kept across filesystems.
     back: Vec<Place>,
@@ -169,6 +171,7 @@ impl Panel {
             hide_gitignored: false,
             ignored: HashSet::new(),
             visual_anchor: None,
+            anchor_path: None,
             error: None,
             back: Vec::new(),
             forward: Vec::new(),
@@ -244,7 +247,18 @@ impl Panel {
             self.reload();
         } else {
             self.ignored.clear();
-            self.refilter();
+            self.refilter_in_place();
+        }
+    }
+
+    /// Shows or hides dotfiles, keeping the cursor on its item.
+    pub fn set_show_hidden(&mut self, show: bool) {
+        self.show_hidden = show;
+        // A walk leaves hidden files out as it goes.
+        if self.flat.as_ref().is_some_and(|f| matches!(f.source, FlatSource::Walk(_))) {
+            self.reload();
+        } else {
+            self.refilter_in_place();
         }
     }
 
@@ -620,7 +634,21 @@ impl Panel {
                 matches.into_iter().map(|m| (candidates[m.index], m.positions)).collect()
             }
         };
+        if self.visual_anchor.is_some() {
+            let anchor = self.anchor_path.as_ref();
+            self.visual_anchor =
+                anchor.and_then(|a| self.visible.iter().position(|(i, _)| self.entries[*i].path == *a));
+        }
         self.clamp();
+    }
+
+    /// [`Panel::refilter`], keeping the cursor on its item.
+    fn refilter_in_place(&mut self) {
+        let keep = self.hovered().map(|e| e.path.clone());
+        self.refilter();
+        if let Some(path) = keep {
+            self.focus_path(&path);
+        }
     }
 
     /// Typing a filter puts the cursor on the best match; clearing it
@@ -884,6 +912,7 @@ impl Panel {
     pub fn toggle_visual(&mut self) {
         if self.visual_anchor.take().is_none() {
             self.visual_anchor = Some(self.cursor);
+            self.anchor_path = self.hovered().map(|e| e.path.clone());
             self.update_visual();
         }
     }
@@ -911,17 +940,15 @@ impl Panel {
 
     /// Marked items (or the hovered one) in the order they are listed.
     pub fn targets_in_order(&self) -> Vec<Entry> {
-        (0..self.len())
-            .filter_map(|r| self.entry_at(r))
-            .filter(|e| {
-                if self.marked.is_empty() {
-                    self.hovered().is_some_and(|h| h.path == e.path)
-                } else {
-                    self.marked.contains(&e.path)
-                }
-            })
-            .cloned()
-            .collect()
+        if self.marked.is_empty() {
+            return self.hovered().cloned().into_iter().collect();
+        }
+        let shown: Vec<usize> = self.visible.iter().map(|(i, _)| *i).collect();
+        let on_screen: HashSet<usize> = shown.iter().copied().collect();
+        // Marks the filter leaves out come last.
+        let rest = (0..self.entries.len()).filter(|i| !on_screen.contains(i));
+        let marked = shown.iter().copied().chain(rest).filter_map(|i| self.entries.get(i));
+        marked.filter(|e| self.marked.contains(&e.path)).cloned().collect()
     }
 
     /// Marks the listed entries among `paths`. Returns how many.
@@ -1594,5 +1621,53 @@ mod tests {
         assert!(!p.loading);
         assert_eq!(p.len(), 3);
         assert_eq!(p.hovered().unwrap().name, "b.txt");
+    }
+
+    #[test]
+    fn visual_mode_starts_from_the_same_item_after_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in ["b", "c", "d"] {
+            std::fs::write(dir.path().join(n), "").unwrap();
+        }
+        let mut p = panel_in(dir.path());
+        p.toggle_visual();
+        p.move_by(1);
+        std::fs::write(dir.path().join("a"), "").unwrap();
+        p.reload();
+        p.move_by(1);
+        let marked = p.targets();
+        assert_eq!(marked, ["b", "c", "d"].map(|n| dir.path().join(n)), "a was never selected");
+    }
+
+    #[test]
+    fn showing_gitignored_items_keeps_the_cursor() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in ["a.log", "b", "c"] {
+            std::fs::write(dir.path().join(n), "").unwrap();
+        }
+        let mut p = panel_in(dir.path());
+        p.hide_gitignored = true;
+        p.ignored.insert(dir.path().join("a.log"));
+        p.refilter();
+        p.move_to(1);
+        assert_eq!(p.hovered().unwrap().name, "c");
+        p.set_hide_gitignored(false);
+        assert_eq!(p.hovered().unwrap().name, "c");
+    }
+
+    #[test]
+    fn marks_outside_the_filter_count_in_order_too() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in ["a", "b", "c"] {
+            std::fs::write(dir.path().join(n), "").unwrap();
+        }
+        let mut p = panel_in(dir.path());
+        p.sort.reverse = true;
+        p.resort();
+        p.mark_all();
+        p.set_filter("b");
+        let names: Vec<String> = p.targets_in_order().into_iter().map(|e| e.name).collect();
+        assert_eq!(p.targets().len(), 3);
+        assert_eq!(names, ["b", "c", "a"]);
     }
 }

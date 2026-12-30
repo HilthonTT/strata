@@ -77,7 +77,7 @@ use strata_core::sort::SortOptions;
 use strata_core::ssh::SshHost;
 use strata_core::tags::TagDb;
 use strata_core::vfs::LocalVfs;
-use strata_core::VfsRef;
+use strata_core::{EntryKind, VfsRef};
 use strata_plugin::{Level, PluginHost, PluginValue};
 use strata_sys::docker::Container;
 use strata_sys::du::UsageReport;
@@ -180,6 +180,8 @@ pub struct Inspection {
     /// `None` while computing (or disabled), then the checksums or an error.
     pub sums: Option<Result<Vec<(HashAlgo, String)>, String>>,
     progress: Arc<Progress>,
+    /// Size and time of the version inspected.
+    version: Option<(u64, Option<SystemTime>)>,
 }
 
 /// Screen regions from the last draw, for mouse hit-testing.
@@ -857,9 +859,10 @@ impl App {
             return;
         }
         let Some(entry) = self.panel().hovered().cloned() else {
-            if self.preview_for.take().is_some() {
-                self.preview = PreviewContent::Empty;
-            }
+            // Nor may a preview still being made show up later.
+            self.preview_generation += 1;
+            (self.preview_for, self.preview_due) = (None, None);
+            self.preview = PreviewContent::Empty;
             return;
         };
         if self.preview_path.as_ref() != Some(&entry.path) {
@@ -915,13 +918,16 @@ impl App {
         if !self.config.general.footer || self.view != View::Files {
             return;
         }
-        let hovered = self.panel().hovered().filter(|e| !e.is_dir()).map(|e| e.path.clone());
-        if hovered == self.inspection.path {
+        let hovered = self.panel().hovered().filter(|e| !e.is_dir() && e.kind != EntryKind::Other);
+        let version = hovered.map(|e| (e.size, e.modified));
+        let hovered = hovered.map(|e| e.path.clone());
+        if hovered == self.inspection.path && version == self.inspection.version {
             return;
         }
         self.inspection.progress.cancel();
         let progress = Arc::new(Progress::default());
-        self.inspection = Inspection { path: hovered.clone(), arch: None, sums: None, progress: progress.clone() };
+        self.inspection =
+            Inspection { path: hovered.clone(), arch: None, sums: None, progress: progress.clone(), version };
         if let Some(path) = hovered {
             let g = &self.config.general;
             let algos = [(g.md5_checksum, HashAlgo::Md5), (g.sha256_checksum, HashAlgo::Sha256)]
@@ -1053,9 +1059,258 @@ fn load_pins(config: &Config) -> Vec<PathBuf> {
     pins
 }
 
+/// An app with a panel for each of `dirs`, for tests.
+#[cfg(test)]
+pub(crate) fn test_app(dirs: &[&std::path::Path]) -> App {
+    let options = StartOptions {
+        paths: dirs.iter().map(|d| d.to_path_buf()).collect(),
+        config_path: dirs[0].join("no-config.toml"),
+        load_plugins: false,
+        chooser: false,
+        layout: None,
+        commands: vec![],
+    };
+    let mut app = App::new(Config::default(), options, Picker::halfblocks()).unwrap();
+    app.config.general.confirm_delete = false;
+    app.active = 0;
+    // A busy machine can take a while to list the folders.
+    while app.panels.iter().any(|p| p.loading) {
+        app.drain_events();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app
+}
+
+/// Runs the app's events until its jobs are done.
+#[cfg(test)]
+pub(crate) fn finish_jobs(app: &mut App) {
+    let started = Instant::now();
+    let mut idle = 0;
+    while idle < 3 {
+        assert!(started.elapsed() < Duration::from_secs(20), "the jobs never finished");
+        app.drain_events();
+        idle = if app.jobs.running() == 0 { idle + 1 } else { 0 };
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A zip with `files`, opened as a (remote, read-only) filesystem.
+#[cfg(test)]
+pub(crate) fn test_archive(dir: &std::path::Path, files: &[&str]) -> VfsRef {
+    use std::io::Write as _;
+    let path = dir.join("test.zip");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    for name in files {
+        zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(name.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    Arc::new(strata_core::vfs::ArchiveVfs::open(&path).unwrap())
+}
+
 #[cfg(test)]
 mod tests {
+    use super::overlay::{InputPurpose, InputState};
     use super::*;
+    use strata_config::Action;
+
+    fn hovered(app: &App) -> String {
+        app.panel().hovered().map(|e| e.name.clone()).unwrap_or_default()
+    }
+
+    fn last_message(app: &App) -> String {
+        app.notifications.last().map(|n| n.message.clone()).unwrap_or_default()
+    }
+
+    fn marked_tree(root: &std::path::Path) -> (PathBuf, PathBuf) {
+        let (from, to) = (root.join("from"), root.join("to"));
+        std::fs::create_dir_all(from.join("a")).unwrap();
+        std::fs::create_dir(&to).unwrap();
+        std::fs::write(from.join("a/x"), "x").unwrap();
+        std::fs::write(from.join("b"), "b").unwrap();
+        (from, to)
+    }
+
+    fn mark_everything_expanded(app: &mut App) {
+        let p = app.panel_mut();
+        p.set_tree(true);
+        assert!(p.toggle_expand(), "a is hovered");
+        p.mark_all();
+        assert_eq!(p.marked.len(), 3);
+    }
+
+    #[test]
+    fn deleting_a_marked_folder_and_its_contents_deletes_the_rest_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, _) = marked_tree(dir.path());
+        let mut app = test_app(&[&from]);
+        mark_everything_expanded(&mut app);
+        app.dispatch(Action::DeletePermanent);
+        finish_jobs(&mut app);
+        assert!(!from.join("a").exists());
+        assert!(!from.join("b").exists(), "{}", last_message(&app));
+    }
+
+    #[test]
+    fn moving_a_marked_folder_and_its_contents_moves_the_rest_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = marked_tree(dir.path());
+        let mut app = test_app(&[&from, &to]);
+        mark_everything_expanded(&mut app);
+        app.dispatch(Action::MoveToOther);
+        finish_jobs(&mut app);
+        assert!(to.join("a/x").exists());
+        assert!(to.join("b").exists(), "{}", last_message(&app));
+
+        // The same with cut and paste, back again.
+        app.active = 1;
+        app.panel_mut().reload();
+        mark_everything_expanded(&mut app);
+        app.dispatch(Action::Cut);
+        app.active = 0;
+        app.dispatch(Action::Paste);
+        finish_jobs(&mut app);
+        assert!(from.join("a/x").exists() && from.join("b").exists(), "{}", last_message(&app));
+    }
+
+    #[test]
+    fn toggling_hidden_files_keeps_the_cursor_and_relists_flat_listings() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [".a", "b", "c"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let mut app = test_app(&[dir.path()]);
+        app.panel_mut().move_to(1);
+        assert_eq!(hovered(&app), "c");
+        app.dispatch(Action::ToggleHidden);
+        assert_eq!((app.panel().len(), hovered(&app).as_str()), (3, "c"));
+        app.dispatch(Action::ToggleHidden);
+        assert_eq!((app.panel().len(), hovered(&app).as_str()), (2, "c"));
+
+        let wait = |app: &mut App| {
+            while app.panel().loading {
+                app.drain_events();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        app.run_command("flatten");
+        wait(&mut app);
+        assert_eq!(app.panel().len(), 2);
+        app.dispatch(Action::ToggleHidden);
+        wait(&mut app);
+        assert_eq!(app.panel().len(), 3, "the walk had left hidden files out");
+    }
+
+    #[test]
+    fn set_hidden_looks_at_the_focused_panel() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(&[dir.path()]);
+        app.dispatch(Action::NewTab);
+        app.dispatch(Action::ToggleHidden);
+        app.run_command("tab 1");
+        assert!(!app.panel().show_hidden, "toggled in the other tab only");
+        app.run_command("set hidden on");
+        assert!(app.panel().show_hidden);
+    }
+
+    #[test]
+    fn typed_paths_work_on_every_filesystem() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        let archive = test_archive(&root, &["docs/a.txt"]);
+        let mut app = test_app(&[&root]);
+        app.run_command("local sub");
+        assert_eq!(app.panel().cwd, root.join("sub"), "{}", last_message(&app));
+
+        app.panel_mut().switch_vfs(archive, "/docs".into());
+        app.run_command("cd ..");
+        assert_eq!(app.panel().cwd, PathBuf::from("/"));
+        app.run_command("cd ~/docs");
+        assert_eq!(app.panel().cwd, PathBuf::from("/docs"));
+    }
+
+    #[test]
+    fn grep_hits_open_from_an_archive_panel() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("hit.txt"), "x").unwrap();
+        let archive = test_archive(&root, &["docs/a.txt"]);
+        let mut app = test_app(&[&root]);
+        app.panel_mut().switch_vfs(archive, "/".into());
+        app.open_hit(&root, &grep::GrepHit { path: "hit.txt".into(), line: 1, text: String::new() });
+        assert!(app.panel().vfs.is_local());
+        assert_eq!((app.panel().cwd.clone(), hovered(&app).as_str()), (root, "hit.txt"));
+    }
+
+    #[test]
+    fn pasted_text_updates_the_filter() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["one", "two"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let mut app = test_app(&[dir.path()]);
+        app.overlay = Some(Overlay::Input(InputState::new("Filter", "", InputPurpose::Filter)));
+        app.on_paste("two");
+        assert_eq!(app.panel().filter, "two");
+        assert_eq!(app.panel().len(), 1);
+    }
+
+    #[test]
+    fn the_preview_empties_with_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("only.txt"), "text").unwrap();
+        let mut app = test_app(&[dir.path()]);
+        app.update_preview();
+        let generation = app.preview_generation;
+        app.preview = PreviewContent::Text(vec!["text".into()]);
+
+        std::fs::remove_file(dir.path().join("only.txt")).unwrap();
+        app.reload_all();
+        app.update_preview();
+        assert!(matches!(app.preview, PreviewContent::Empty));
+        app.on_event(AppEvent::Preview { generation, content: PreviewContent::Text(vec!["late".into()]) });
+        assert!(matches!(app.preview, PreviewContent::Empty), "nor does a late one come back");
+    }
+
+    #[test]
+    fn a_changed_file_is_inspected_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        std::fs::write(&file, "one").unwrap();
+        let mut app = test_app(&[dir.path()]);
+        app.config.general.footer = true;
+        app.update_inspection();
+        app.inspection.sums = Some(Ok(Vec::new()));
+        app.update_inspection();
+        assert!(app.inspection.sums.is_some(), "nothing changed");
+        std::fs::write(&file, "another").unwrap();
+        app.panel_mut().reload();
+        app.update_inspection();
+        assert!(app.inspection.sums.is_none(), "the checksums were of the old contents");
+    }
+
+    /// Opening a pipe waits for a writer, and reading it takes its data.
+    #[cfg(unix)]
+    #[test]
+    fn pipes_are_not_read_for_the_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = std::process::Command::new("mkfifo").arg(dir.path().join("pipe")).status();
+        if !made.is_ok_and(|s| s.success()) {
+            return;
+        }
+        let mut app = test_app(&[dir.path()]);
+        app.config.general.footer = true;
+        app.update_inspection();
+        assert_eq!(app.inspection.path, None);
+        let started = Instant::now();
+        while matches!(app.preview, PreviewContent::Empty | PreviewContent::Loading) {
+            assert!(started.elapsed() < Duration::from_secs(3), "the preview never finished");
+            app.update_preview();
+            app.drain_events();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 
     #[test]
     fn date_formats_are_checked() {

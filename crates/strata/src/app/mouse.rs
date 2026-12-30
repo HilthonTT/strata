@@ -13,6 +13,7 @@ use strata_core::Entry;
 use strata_plugin::Level;
 use unicode_width::UnicodeWidthChar;
 
+use super::actions::outermost;
 use super::overlay::{Overlay, PickerPurpose, PickerState};
 use super::{App, Focus, View};
 
@@ -150,7 +151,10 @@ impl App {
                         // Below the border, the title line and a blank line.
                         let top = rect.y + 3;
                         let row = y.saturating_sub(top) as usize + self.sidebar.offset;
-                        if y >= top && self.sidebar.items.get(row).is_some_and(|i| i.selectable()) {
+                        if y >= top
+                            && y + 1 < rect.y + rect.height
+                            && self.sidebar.items.get(row).is_some_and(|i| i.selectable())
+                        {
                             self.sidebar.cursor = row;
                             self.open_sidebar_item();
                         }
@@ -265,8 +269,8 @@ impl App {
         let (rect, panel) = (self.layout.panels.get(i)?, self.panels.get(i)?);
         let item = match self.layout.grids.get(i).copied().flatten() {
             Some((area, grid)) => grid.slot_at(area, x, y)? + panel.offset,
-            // Row 0 is the border, row 1 the search line.
-            None if y >= rect.y + 2 => (y - rect.y - 2) as usize + panel.offset,
+            // Row 0 is the border, row 1 the search line, the last row the border.
+            None if y >= rect.y + 2 && y + 1 < rect.y + rect.height => (y - rect.y - 2) as usize + panel.offset,
             None => return None,
         };
         (item < panel.len()).then_some(item)
@@ -330,7 +334,7 @@ impl App {
         let transfer = Transfer {
             mode: if moving { TransferMode::Move } else { TransferMode::Copy },
             src: src.vfs.clone(),
-            sources: drag.sources,
+            sources: if moving { outermost(drag.sources) } else { drag.sources },
             dst: dst.vfs.clone(),
             dest_dir: dest,
             conflict: Conflict::KeepBoth,
@@ -575,5 +579,27 @@ mod tests {
         assert_eq!(drop_refusal(&sources, Path::new("/a/sub/deeper")), Some("can't drop a folder into itself"));
         assert_eq!(drop_refusal(&sources, Path::new("/b")), None);
         assert_eq!(drop_refusal(&sources, Path::new("/a/other")), None);
+    }
+
+    #[test]
+    fn borders_are_not_items() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..30 {
+            std::fs::write(dir.path().join(format!("{i:02}")), "").unwrap();
+        }
+        let mut app = crate::app::test_app(&[dir.path()]);
+        app.layout.panels = vec![Rect { x: 0, y: 1, width: 40, height: 10 }];
+        assert_eq!(app.item_at(0, 5, 9), Some(6), "the last row");
+        assert_eq!(app.item_at(0, 5, 10), None, "the bottom border");
+
+        // The same for the sidebar: a click there opened a hidden item.
+        let item = app.sidebar.items.iter().position(|i| i.selectable()).unwrap();
+        app.sidebar.offset = item - 1;
+        app.sidebar.cursor = usize::MAX;
+        app.layout.panels.clear();
+        app.layout.sidebar = Some(Rect { x: 0, y: 1, width: 20, height: 5 });
+        let kind = MouseEventKind::Down(MouseButton::Left);
+        app.on_mouse(MouseEvent { kind, column: 3, row: 5, modifiers: KeyModifiers::NONE });
+        assert_eq!(app.sidebar.cursor, usize::MAX);
     }
 }

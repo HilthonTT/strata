@@ -32,7 +32,11 @@ pub struct GrepResult {
 
 /// Runs ripgrep (or grep) in `root`. Stops after [`MAX_HITS`] matches.
 pub fn search(root: &Path, pattern: &str, hidden: bool, cancel: &AtomicBool) -> Result<GrepResult, String> {
-    let (tool, mut cmd) = if which("rg") {
+    let run = |mut cmd: Command| {
+        cmd.current_dir(root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+    };
+    let mut started = None;
+    if which("rg") {
         let mut c = Command::new("rg");
         c.args(["--null", "--line-number", "--no-heading", "--color", "never", "--smart-case"]);
         c.args(["--max-columns", "300", "--max-columns-preview"]);
@@ -40,22 +44,19 @@ pub fn search(root: &Path, pattern: &str, hidden: bool, cancel: &AtomicBool) -> 
             c.arg("--hidden");
         }
         c.args(["-e", pattern, "."]);
-        ("ripgrep", c)
-    } else if which("grep") {
+        started = Some(("ripgrep", run(c)));
+    }
+    // WSL also finds a Windows `rg.exe`, which does not run as `rg`.
+    let missing = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    let no_rg = started.as_ref().is_none_or(|(_, child)| child.as_ref().is_err_and(missing));
+    if no_rg && which("grep") {
         let mut c = Command::new("grep");
         // `--null`, not `-Z`: BSD grep (macOS) reads `-Z` as "decompress".
         c.args(["-rnI", "--null", "--exclude-dir=.git", "-e", pattern, "."]);
-        ("grep", c)
-    } else {
-        return Err("install ripgrep (rg) to search file contents".into());
-    };
-    let mut child = cmd
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("{tool}: {e}"))?;
+        started = Some(("grep", run(c)));
+    }
+    let (tool, child) = started.ok_or("install ripgrep (rg) to search file contents")?;
+    let mut child = child.map_err(|e| format!("{tool}: {e}"))?;
     let stdout = child.stdout.take().ok_or("no output")?;
     let mut hits = Vec::new();
     let mut truncated = false;
@@ -136,7 +137,7 @@ impl App {
     /// Shows the file in the panel and opens it in the editor at the line.
     pub(super) fn open_hit(&mut self, root: &Path, hit: &GrepHit) {
         let path = root.join(&hit.path);
-        self.reveal(path.clone());
+        self.reveal_local(path.clone());
         let mut argv = self.editor();
         let program =
             Path::new(&argv[0]).file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();

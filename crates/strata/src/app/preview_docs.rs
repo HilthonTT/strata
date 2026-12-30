@@ -11,6 +11,8 @@ use anyhow::{bail, Context, Result};
 /// Rows of a spreadsheet shown per sheet, and sheets shown.
 const MAX_ROWS: usize = 200;
 const MAX_SHEETS: usize = 8;
+/// Columns kept in line; cells further right follow the last one.
+const MAX_COLUMNS: usize = 256;
 /// Paragraphs read from slide decks and e-books.
 const MAX_BLOCKS: usize = 2000;
 
@@ -376,6 +378,12 @@ fn sheets(zip: &mut Zip) -> Result<Vec<Block>> {
                 Xml::Open("c", attrs) => {
                     kind = attr(attrs, "t").unwrap_or_default();
                     value.clear();
+                    // Empty cells are left out of the file.
+                    if let (Some(cells), Some(column)) = (&mut cells, attr(attrs, "r").and_then(|r| column(&r))) {
+                        if column > cells.len() && column < MAX_COLUMNS {
+                            cells.resize(column, String::new());
+                        }
+                    }
                 }
                 Xml::Open("v", _) | Xml::Open("t", _) => in_value = true,
                 Xml::Close("v") | Xml::Close("t") => in_value = false,
@@ -406,6 +414,12 @@ fn sheets(zip: &mut Zip) -> Result<Vec<Block>> {
         }
     }
     Ok(blocks)
+}
+
+/// The column of a cell reference, from 0: `C12` → 2.
+fn column(cell: &str) -> Option<usize> {
+    let letters = cell.bytes().take_while(u8::is_ascii_uppercase).take(3);
+    letters.fold(0, |n, b| n * 26 + usize::from(b - b'A') + 1).checked_sub(1)
 }
 
 /// Each sheet's name and file, in tab order. The workbook links names to
@@ -753,5 +767,14 @@ mod tests {
     #[test]
     fn joins_relative_zip_paths() {
         assert_eq!(join_zip_path("OEBPS/Text/", "../Images/a%20b.png#x"), "OEBPS/Images/a b.png");
+    }
+
+    #[test]
+    fn skipped_spreadsheet_cells_keep_their_column() {
+        let sheet = r#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="C1"><v>3</v></c></row>
+            <row r="2"><c r="B2"><v>2</v></c><c><v>9</v></c></row></sheetData></worksheet>"#;
+        let data = zip_of(&[("xl/worksheets/sheet1.xml", sheet)]);
+        let row = |cells: &[&str]| Block::Row(cells.iter().map(|c| c.to_string()).collect());
+        assert_eq!(extract(data, "xlsx").unwrap()[1..], [row(&["1", "", "3"]), row(&["", "2", "9"])]);
     }
 }

@@ -205,6 +205,10 @@ pub fn inspect(
     progress: Arc<strata_core::jobs::Progress>,
 ) {
     thread::spawn(move || {
+        // A link to a pipe or device: opening it could wait forever.
+        if vfs.local_path(&path).and_then(|p| std::fs::metadata(p).ok()).is_some_and(|m| !m.is_file()) {
+            return;
+        }
         let arch = strata_core::inspect::file_arch(&*vfs, &path);
         let _ = tx.send(AppEvent::Inspected { path: path.clone(), arch });
         if algos.is_empty() {

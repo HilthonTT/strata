@@ -2,6 +2,7 @@
 //! JSON, YAML and TOML as a coloured outline. Both read only what the
 //! preview already loaded, so huge files stay fast.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use anyhow::{Context, Result};
@@ -23,6 +24,11 @@ const MAX_CHILDREN: usize = 200;
 /// Longest string, and longest one-line container, shown in the outline.
 const MAX_STRING: usize = 400;
 const MAX_INLINE: usize = 48;
+/// Most values a YAML file may expand to: aliases of aliases grow without
+/// bound from a few lines.
+const MAX_YAML_NODES: u64 = 1_000_000;
+/// The byte order mark some programs start text files with.
+const BOM: char = '\u{feff}';
 
 /// A preview with lines pinned at the top (a summary, a table header) above
 /// lines that scroll.
@@ -124,13 +130,18 @@ pub fn parse_csv(text: &str, delim: u8, max_rows: usize, partial: bool) -> (Vec<
 
 /// An aligned table: a summary and the header row stay pinned.
 pub fn csv(text: &str, ext: &str, file_size: u64, theme: &Theme) -> Data {
+    let (text, file_size) = match text.strip_prefix(BOM) {
+        Some(rest) => (rest, file_size.saturating_sub(BOM.len_utf8() as u64)),
+        None => (text, file_size),
+    };
     let mut cut = text.len().min(MAX_CSV_BYTES);
     while !text.is_char_boundary(cut) {
         cut -= 1;
     }
     let partial = (cut as u64) < file_size;
     let delim = sniff_delimiter(&text[..cut], ext);
-    let (mut rows, consumed) = parse_csv(&text[..cut], delim, MAX_ROWS + 1, partial);
+    let (mut rows, consumed) = parse_csv(&text[..cut], delim, MAX_ROWS + 2, partial);
+    let records = rows.len();
     let header = if rows.is_empty() { Vec::new() } else { rows.remove(0) };
     let complete = !partial && rows.len() <= MAX_ROWS;
     rows.truncate(MAX_ROWS);
@@ -160,7 +171,7 @@ pub fn csv(text: &str, ext: &str, file_size: u64, theme: &Theme) -> Data {
         format!("{} rows", group(rows.len()))
     } else if consumed > 0 {
         // Estimated from the bytes the shown rows took.
-        let estimate = (file_size as f64 * (rows.len() + 1) as f64 / consumed as f64) as usize;
+        let estimate = (file_size as f64 * records as f64 / consumed as f64) as usize;
         format!("first {} of ~{} rows", group(rows.len()), group(estimate.saturating_sub(1).max(rows.len())))
     } else {
         format!("{}+ rows", group(rows.len()))
@@ -258,6 +269,7 @@ pub enum Node {
 
 /// Parses `text` as `format` (from [`tree_format`]).
 pub fn parse_tree(text: &str, format: &str) -> Result<Node> {
+    let text = text.strip_prefix(BOM).unwrap_or(text);
     match format {
         "JSON" => serde_json::from_str(text).context("invalid JSON"),
         "TOML" => {
@@ -265,6 +277,9 @@ pub fn parse_tree(text: &str, format: &str) -> Result<Node> {
             Ok(from_toml(toml::de::DeValue::Table(table.into_inner())))
         }
         "YAML" => {
+            if expanded_size(text) > MAX_YAML_NODES {
+                anyhow::bail!("the YAML aliases expand to too many values");
+            }
             let mut docs = yaml_rust2::YamlLoader::load_from_str(text).context("invalid YAML")?;
             Ok(match docs.len() {
                 0 => Node::Null,
@@ -274,6 +289,46 @@ pub fn parse_tree(text: &str, format: &str) -> Result<Node> {
         }
         _ => anyhow::bail!("not a structured format"),
     }
+}
+
+/// How many values a YAML text holds once its aliases are filled in.
+fn expanded_size(text: &str) -> u64 {
+    use yaml_rust2::parser::{Event, EventReceiver, Parser};
+    #[derive(Default)]
+    struct Sizes {
+        total: u64,
+        /// Containers being read: their anchor, and the total before them.
+        open: Vec<(usize, u64)>,
+        anchors: HashMap<usize, u64>,
+    }
+    impl EventReceiver for Sizes {
+        fn on_event(&mut self, event: Event) {
+            match event {
+                Event::Scalar(_, _, anchor, _) => {
+                    self.total = self.total.saturating_add(1);
+                    self.anchors.insert(anchor, 1);
+                }
+                Event::Alias(anchor) => {
+                    let size = self.anchors.get(&anchor).copied().unwrap_or(1);
+                    self.total = self.total.saturating_add(size);
+                }
+                Event::SequenceStart(anchor, _) | Event::MappingStart(anchor, _) => {
+                    self.open.push((anchor, self.total));
+                    self.total = self.total.saturating_add(1);
+                }
+                Event::SequenceEnd | Event::MappingEnd => {
+                    if let Some((anchor, before)) = self.open.pop() {
+                        self.anchors.insert(anchor, self.total - before);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut sizes = Sizes::default();
+    // Errors are reported when the text is loaded.
+    let _ = Parser::new_from_str(text).load(&mut sizes, true);
+    sizes.total
 }
 
 fn from_yaml(y: yaml_rust2::Yaml) -> Node {
@@ -714,5 +769,34 @@ mod tests {
         assert_eq!(quote("a\nb\"c"), "\"a\\nb\\\"c\"");
         assert_eq!(quote(&"z".repeat(MAX_STRING + 10)).chars().count(), MAX_STRING + 3);
         assert_eq!(show_key("has space"), "\"has space\"");
+    }
+
+    #[test]
+    fn long_tables_say_they_are_cut() {
+        let csv_text = format!("a,b\n{}", "1,2\n".repeat(5000));
+        let data = csv(&csv_text, "csv", csv_text.len() as u64, &theme());
+        let summary = text(&data.head[0]);
+        assert!(summary.contains("first 1,000 of ~5,0") || summary.contains("first 1,000 of ~4,9"), "{summary}");
+        let exact = format!("a,b\n{}", "1,2\n".repeat(1000));
+        let data = csv(&exact, "csv", exact.len() as u64, &theme());
+        assert!(text(&data.head[0]).contains(" 1,000 rows"), "{}", text(&data.head[0]));
+    }
+
+    #[test]
+    fn byte_order_marks_are_skipped() {
+        let csv_text = "\u{feff}\"last, first\",age\nx,1\n";
+        let data = csv(csv_text, "csv", csv_text.len() as u64, &theme());
+        assert!(text(&data.head[0]).ends_with("2 columns"), "{}", text(&data.head[0]));
+        assert!(parse_tree("\u{feff}{\"a\": 1}", "JSON").is_ok());
+    }
+
+    #[test]
+    fn yaml_aliases_cannot_expand_without_bound() {
+        let mut bomb = String::from("a0: &a0 [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]\n");
+        for i in 1..6 {
+            bomb.push_str(&format!("a{i}: &a{i} [{}]\n", vec![format!("*a{}", i - 1); 10].join(", ")));
+        }
+        assert!(parse_tree(&bomb, "YAML").is_err());
+        assert!(parse_tree("base: &b {x: 1}\nuse: [*b, *b]\n", "YAML").is_ok());
     }
 }

@@ -178,7 +178,7 @@ impl App {
                         self.open_usage(Some(item.path));
                     } else {
                         self.view = View::Files;
-                        self.reveal(item.path);
+                        self.reveal_local(item.path);
                     }
                 }
             }

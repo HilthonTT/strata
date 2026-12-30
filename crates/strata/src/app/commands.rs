@@ -109,7 +109,12 @@ impl App {
             }
             "z" | "jump" => self.z_command(args),
             "local" => {
-                let path = if args.is_empty() { dirs::home_dir().unwrap_or_default() } else { expand_tilde(args) };
+                let path = if self.panel().vfs.is_local() && !args.is_empty() {
+                    self.resolve(args)
+                } else {
+                    // Joining an absolute path replaces the home folder.
+                    dirs::home_dir().unwrap_or_default().join(expand_tilde(args))
+                };
                 self.cd_local(path);
             }
             "mkdir" if !args.is_empty() => self.create(args, true),
@@ -278,12 +283,17 @@ impl App {
         if p.vfs.is_local() {
             let path = expand_tilde(input);
             normalize(&if path.is_absolute() { path } else { p.cwd.join(path) })
-        } else if input.starts_with('/') {
-            PathBuf::from(input)
-        } else if input == "~" {
-            p.vfs.home()
         } else {
-            p.vfs.join(&p.cwd, input)
+            let path = if input.starts_with('/') {
+                PathBuf::from(input)
+            } else if input == "~" {
+                p.vfs.home()
+            } else if let Some(rest) = input.strip_prefix("~/") {
+                p.vfs.join(&p.vfs.home(), rest)
+            } else {
+                p.vfs.join(&p.cwd, input)
+            };
+            PathBuf::from(strata_core::util::posix(&normalize(&path)))
         }
     }
 
@@ -316,7 +326,7 @@ impl App {
         };
         let g = &self.config.general;
         let current = match name {
-            "hidden" => g.show_hidden,
+            "hidden" => self.panel().show_hidden,
             // On means shown, like `hidden`.
             "gitignored" => !g.hide_gitignored,
             "preview" => g.preview,
@@ -557,7 +567,7 @@ impl App {
             }
             PickerPurpose::Dupes { paths } => {
                 if let Some(path) = selected_index.and_then(|i| paths.get(i)) {
-                    self.reveal(path.clone());
+                    self.reveal_local(path.clone());
                 }
             }
             PickerPurpose::Trash { mut items } => {
