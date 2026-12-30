@@ -160,7 +160,18 @@ impl Demo {
         fs::write(p.join("render.log"), "rendered 128 objects in 2.4s\n")?;
         gradient(p.join("assets/logo.png"), 256, 256, [(137, 180, 250), (203, 166, 247)])?;
         gradient(p.join("assets/banner.png"), 480, 160, [(250, 179, 135), (243, 139, 168)])?;
-        nebula(home.join("Pictures/wallpapers/nebula.png"), 640, 360)?;
+        for (name, turn) in [
+            ("nebula", 0),
+            ("aurora", 1),
+            ("ember", 2),
+            ("lagoon", 3),
+            ("dusk", 4),
+            ("orchid", 5),
+            ("tide", 6),
+            ("solstice", 7),
+        ] {
+            nebula(home.join(format!("Pictures/wallpapers/{name}.png")), 640, 360, turn)?;
+        }
 
         // A git history with some changes, for the status markers.
         let git = |args: &[&str]| {
@@ -197,6 +208,9 @@ impl Demo {
             ("XDG_CONFIG_HOME".into(), self.home.join(".config").display().to_string()),
             ("XDG_DATA_HOME".into(), self.home.join(".local/share").display().to_string()),
             ("EDITOR".into(), "true".into()),
+            // The demo lives in this repository's target folder: keep git
+            // from finding strata's own status there.
+            ("GIT_CEILING_DIRECTORIES".into(), self.home.display().to_string()),
             ("TERM".into(), "xterm-256color".into()),
             ("COLORTERM".into(), "truecolor".into()),
         ]
@@ -213,8 +227,9 @@ fn gradient(path: PathBuf, w: u32, h: u32, [a, b]: [(u8, u8, u8); 2]) -> Result<
     Ok(())
 }
 
-/// A soft, colourful nebula for the image-preview demo.
-fn nebula(path: PathBuf, w: u32, h: u32) -> Result<()> {
+/// A soft, colourful nebula for the image-preview demo. `turn` moves the
+/// clouds and swaps their colours, for a set of different pictures.
+fn nebula(path: PathBuf, w: u32, h: u32, turn: u32) -> Result<()> {
     let blobs = [
         (0.30, 0.45, 0.30, (203.0, 166.0, 247.0)),
         (0.65, 0.40, 0.28, (137.0, 180.0, 250.0)),
@@ -224,7 +239,10 @@ fn nebula(path: PathBuf, w: u32, h: u32) -> Result<()> {
     let img = RgbImage::from_fn(w, h, |x, y| {
         let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32 * 0.56 + 0.22);
         let mut c = [12.0f32, 12.0, 24.0];
-        for (bx, by, r, col) in blobs {
+        for (i, (bx, by, r, _)) in blobs.into_iter().enumerate() {
+            let col = blobs[(i + turn as usize) % blobs.len()].3;
+            let shift = turn as f32 * 0.37;
+            let (bx, by) = ((bx + shift).fract(), 0.3 + (by - 0.3 + shift * 0.5).rem_euclid(0.45));
             let d = ((fx - bx).powi(2) + (fy - by).powi(2)).sqrt();
             let k = (1.0 - d / r).max(0.0).powf(1.6);
             c[0] += col.0 * k;

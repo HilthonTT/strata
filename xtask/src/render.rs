@@ -172,8 +172,8 @@ impl Renderer {
 
     fn box_lines(&self, img: &mut RgbaImage, x: u32, y: u32, arms: Arms, fg: Rgb) {
         let (w, h) = (self.cell_w, self.cell_h);
-        let t = 1;
-        let (cx, cy) = (x + w / 2, y + h / 2);
+        let t = if arms.heavy { 3 } else { 1 };
+        let (cx, cy) = (x + (w - t) / 2, y + (h - t) / 2);
         if let Some((sx, sy)) = arms.round {
             // Quarter circle joining a horizontal and a vertical arm.
             let r = (w / 2) as f32;
@@ -225,16 +225,22 @@ struct Arms {
     down: bool,
     left: bool,
     right: bool,
+    /// Drawn with a thicker stroke.
+    heavy: bool,
     /// Rounded corner: direction of the horizontal and vertical arms.
     round: Option<(f32, f32)>,
 }
 
 fn box_arms(ch: char) -> Option<Arms> {
-    let a = |up, down, left, right| Some(Arms { up, down, left, right, round: None });
+    let a = |up, down, left, right| Some(Arms { up, down, left, right, ..Default::default() });
+    let heavy = |up, down, left, right| Some(Arms { up, down, left, right, heavy: true, round: None });
     let round = |sx, sy| Some(Arms { round: Some((sx, sy)), ..Default::default() });
     match ch {
-        '─' | '━' => a(false, false, true, true),
-        '│' | '┃' => a(true, true, false, false),
+        '─' => a(false, false, true, true),
+        '━' => heavy(false, false, true, true),
+        '╸' => heavy(false, false, true, false),
+        '│' => a(true, true, false, false),
+        '┃' => heavy(true, true, false, false),
         '┌' | '┏' => a(false, true, false, true),
         '┐' | '┓' => a(false, true, true, false),
         '└' | '┗' => a(true, false, false, true),

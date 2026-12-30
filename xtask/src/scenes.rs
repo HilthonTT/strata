@@ -59,10 +59,46 @@ pub fn all() -> Vec<Scene> {
         Wait(3500),
         Shot("nas.png"),
     ]);
+    main.extend([Keys(&[":"]), Wait(300), Text("du ~"), Keys(&["Enter"]), Wait(1800), Shot("usage.png")]);
     main.extend([Keys(&["1"]), Wait(300), Keys(&["?"]), Wait(400), Shot("help.png")]);
 
     vec![
         Scene { name: "screens", theme: "strata", two_panels: true, steps: main },
+        Scene {
+            name: "git",
+            theme: "strata",
+            two_panels: true,
+            steps: {
+                let mut s = open_main();
+                s.extend([
+                    Keys(&["g", "g"]),
+                    Wait(600), // Escaped: tmux takes a lone `;` as a command separator.
+                    Keys(&["\\;"]),
+                    Wait(900),
+                    Shot("git.png"),
+                ]);
+                s
+            },
+        },
+        Scene {
+            name: "grid",
+            theme: "strata",
+            two_panels: true,
+            // Folders of pictures open as a grid by themselves.
+            // The second panel is closed to leave room for several tiles.
+            steps: vec![
+                Keys(&["Tab"]),
+                Wait(200),
+                Keys(&["C-w"]),
+                Wait(300),
+                Keys(&[":"]),
+                Wait(300),
+                Text("cd ~/Pictures/wallpapers"),
+                Keys(&["Enter"]),
+                Wait(3500),
+                Shot("grid.png"),
+            ],
+        },
         Scene {
             name: "overview",
             theme: "strata",
