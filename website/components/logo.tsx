@@ -1,37 +1,18 @@
+/** The strata mark: one ribbon folded into three layers that read as an S.
+ * Keep in step with public/logo.svg and public/favicon.svg. */
 export function LogoMark({ className = "size-7" }: { className?: string }) {
   return (
-    <svg viewBox="0 0 32 32" className={className} aria-hidden>
-      <defs>
-        <linearGradient id="strata-mark" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#ff4d68" />
-          <stop offset=".5" stopColor="#f0193d" />
-          <stop offset="1" stopColor="#b3122e" />
-        </linearGradient>
-      </defs>
-      <path d="M4 10.5 16 4.5l12 6-12 6z" fill="url(#strata-mark)" />
-      <path
-        d="m4 16 12 6 12-6"
-        fill="none"
-        stroke="url(#strata-mark)"
-        strokeWidth="2.4"
-        strokeLinejoin="round"
-        opacity=".8"
-      />
-      <path
-        d="m4 21.5 12 6 12-6"
-        fill="none"
-        stroke="url(#strata-mark)"
-        strokeWidth="2.4"
-        strokeLinejoin="round"
-        opacity=".5"
-      />
+    <svg viewBox="2 2 60 60" className={className} aria-hidden>
+      <path fill="#ff5a72" d="M20 8h38L46 20H25l-3 3H5z" />
+      <path fill="#f0193d" d="M5 23h17l3 3h19l15 15H42l-3-3H20z" />
+      <path fill="#b01030" d="M59 41 44 56H6l12-12h21l3-3z" />
     </svg>
   );
 }
 
 export function Logo() {
   return (
-    <span className="flex items-center gap-2.5">
+    <span className="flex items-center gap-2.5 text-white">
       <LogoMark />
       <span className="font-mono text-lg font-semibold tracking-tight">
         strata
