@@ -24,18 +24,18 @@ anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-toml = "1.1"
+toml = "1.2"
 dirs = "7"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 ratatui = "0.30"
-ratatui-image = { version = "11.1", default-features = false, features = ["crossterm"] }
+ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
 mlua = { version = "0.12", features = ["lua54", "vendored"] }
 nucleo-matcher = "0.3"
-walkdir = "2"
+walkdir = "3"
 trash = "5"
 ssh2 = "0.9"
-sysinfo = { version = "0.39", default-features = false, features = ["disk", "system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["disk", "system"] }
 clap = { version = "4", features = ["derive"] }
 clap_mangen = "0.3"
 unicode-width = "0.2"
@@ -44,17 +44,17 @@ md-5 = "0.11"
 sha1 = "0.11"
 sha2 = "0.11"
 similar = "3"
-zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2", "lzma", "aes-crypto"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs", "lzma", "aes-crypto"] }
 tar = "0.4"
 flate2 = "1"
 bzip2 = "0.6"
 lzma-rs = "0.3"
 ruzstd = "0.9"
 keyring = "4"
-notify = "8"
+notify = "9"
 regex = "1"
 xattr = "1"
-rusqlite = { version = "0.40", default-features = false, features = ["bundled", "hooks"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "hooks"] }
 yaml-rust2 = { version = "0.13", default-features = false }
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
 

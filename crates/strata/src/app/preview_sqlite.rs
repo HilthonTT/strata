@@ -44,7 +44,7 @@ pub struct Column {
 /// Reads the schema of the database at `path`.
 pub fn inspect(path: &Path) -> Result<Vec<Object>> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let db = Connection::open_with_flags(path, flags).context("cannot open the database")?;
+    let mut db = Connection::open_with_flags(path, flags).context("cannot open the database")?;
     db.busy_timeout(BUSY)?;
     let start = Instant::now();
     // Interrupts whatever runs past the budget.

@@ -542,6 +542,7 @@ fn numbered(zip: &Zip, prefix: &str, suffix: &str) -> Vec<(usize, String)> {
     let mut found: Vec<(usize, String)> = zip
         .file_names()
         .filter_map(|name| {
+            let name = name.ok()?;
             let n = name.strip_prefix(prefix)?.strip_suffix(suffix)?.parse().ok()?;
             Some((n, name.to_string()))
         })

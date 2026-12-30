@@ -53,9 +53,10 @@ impl DiskInfo {
 
 /// Mounted disks with capacity, de-duplicated and sorted by mount point.
 pub fn list_disks() -> Vec<DiskInfo> {
-    let disks = Disks::new_with_refreshed_list();
+    let Ok(disks) = Disks::new_with_refreshed_list() else {
+        return Vec::new();
+    };
     let mut out: Vec<DiskInfo> = disks
-        .list()
         .iter()
         .filter_map(|d| {
             let fs = d.file_system().to_string_lossy().to_ascii_lowercase();

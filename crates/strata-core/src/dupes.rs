@@ -197,14 +197,14 @@ fn digest(path: &Path, limit: u64, progress: &Progress) -> Result<Option<[u8; 32
 }
 
 #[cfg(unix)]
-fn inode(meta: &std::fs::Metadata, _path: &Path) -> (u64, u64) {
-    use std::os::unix::fs::MetadataExt;
+fn inode(meta: &walkdir::Metadata, _path: &Path) -> (u64, u64) {
+    use walkdir::os::unix::MetadataExt;
     (meta.dev(), meta.ino())
 }
 
 /// Without inode numbers every path counts as its own file.
 #[cfg(not(unix))]
-fn inode(_meta: &std::fs::Metadata, path: &Path) -> PathBuf {
+fn inode(_meta: &walkdir::Metadata, path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 

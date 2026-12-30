@@ -3,7 +3,6 @@
 use std::io::{self, Stdout};
 use std::process::{Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use anyhow::Result;
 use ratatui::backend::CrosstermBackend;
@@ -69,7 +68,7 @@ pub fn image_picker(protocol: ImageProtocol) -> Picker {
     // Every terminal is asked: the variables that name it often don't
     // reach WSL, SSH sessions or containers. One that doesn't answer gets
     // half blocks.
-    let options = QueryStdioOptions { timeout: Duration::from_millis(600), ..Default::default() };
+    let options = QueryStdioOptions { timeout_ms: 600, ..Default::default() };
     let mut picker = Picker::from_query_stdio_with_options(options).unwrap_or_else(|_| Picker::halfblocks());
     match forced {
         Some(protocol) => picker.set_protocol_type(protocol),

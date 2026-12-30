@@ -71,7 +71,8 @@ impl MemorySnapshot {
 }
 
 pub struct MemoryMonitor {
-    system: System,
+    /// `None` where sysinfo does not support the platform.
+    system: Option<System>,
     snapshot: MemorySnapshot,
 }
 
@@ -83,18 +84,20 @@ impl Default for MemoryMonitor {
 
 impl MemoryMonitor {
     pub fn new() -> Self {
-        let system = System::new_with_specifics(RefreshKind::nothing().with_memory(MemoryRefreshKind::everything()));
+        let refresh = RefreshKind::nothing().with_memory(MemoryRefreshKind::everything());
+        let system = System::new_with_specifics(refresh).ok();
         Self { system, snapshot: MemorySnapshot::default() }
     }
 
     pub fn sample(&mut self) -> MemorySnapshot {
-        self.system.refresh_memory();
         let s = &mut self.snapshot;
-        s.total = self.system.total_memory();
-        s.available = self.system.available_memory();
+        let Some(system) = &mut self.system else { return s.clone() };
+        system.refresh_memory();
+        s.total = system.total_memory();
+        s.available = system.available_memory();
         s.used = s.total.saturating_sub(s.available);
-        s.swap_total = self.system.total_swap();
-        s.swap_used = self.system.used_swap();
+        s.swap_total = system.total_swap();
+        s.swap_used = system.used_swap();
         s.psi = read_psi();
         s.pressure = classify(s.psi, s.available as f64 / s.total.max(1) as f64, s.swap_ratio());
         s.usage_history.push((s.used_ratio() * 100.0).round() as u64);

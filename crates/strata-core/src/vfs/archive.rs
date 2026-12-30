@@ -154,7 +154,9 @@ impl ArchiveVfs {
         let mut links = Links::new();
         for i in 0..zip.len() {
             let item = zip.by_index_raw(i)?;
-            let Some(path) = clean_path(item.name()) else { continue };
+            // Names in an unknown encoding are shown as well as they can be.
+            let name = item.name().unwrap_or_else(|_| String::from_utf8_lossy(item.name_raw()));
+            let Some(path) = clean_path(&name) else { continue };
             let mode = item.unix_mode();
             let kind = if item.is_dir() {
                 EntryKind::Dir
@@ -451,7 +453,7 @@ fn zip_item<'a, R: Read + io::Seek>(
     zip: &'a mut zip::ZipArchive<R>,
     index: usize,
     password: Option<&str>,
-) -> Result<zip::read::ZipFile<'a>> {
+) -> Result<zip::read::ZipFile<'a, R>> {
     let item = match password {
         Some(password) => zip.by_index_decrypt(index, password.as_bytes()),
         None => zip.by_index(index),
