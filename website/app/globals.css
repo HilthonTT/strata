@@ -38,6 +38,37 @@
     outline: 2px solid var(--color-brand-light);
     outline-offset: 2px;
   }
+
+  /* Scrollbars: a slim rounded thumb, brand red on hover. */
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  /* The transparent border insets the thumb from the edges. */
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--color-ink-600), var(--color-mist-400) 45%) content-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active {
+    background-color: var(--color-brand);
+  }
+
+  /* Firefox. Kept apart because these turn off the rules above in Chrome. */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in oklab, var(--color-ink-600), var(--color-mist-400) 45%) transparent;
+    }
+  }
 }
 
 body {

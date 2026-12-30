@@ -392,6 +392,8 @@ mod tests {
         assert_eq!(planned[Path::new("/d")].len(), 2);
     }
 
+    // On Windows a backslash separates folders, so no file name contains one.
+    #[cfg(unix)]
     #[test]
     fn substitutes_backslashes() {
         assert_eq!(rename(r"s/\\/-/", &[r"a\b"]), ["a-b"]);
