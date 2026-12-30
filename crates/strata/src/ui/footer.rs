@@ -1,5 +1,5 @@
-//! Footer: processes with progress bars, metadata of the hovered item and
-//! the clipboard, laid out like superfile's.
+//! Footer: jobs with progress bars, details of the hovered item and the
+//! clipboard.
 
 use std::sync::atomic::Ordering;
 
@@ -16,8 +16,14 @@ use strata_core::ops::TransferMode;
 use strata_core::util::{human_size, permissions_string};
 use strata_core::EntryKind;
 
-use super::{block, gradient_bar, icons, truncate, truncate_left};
+use super::{block, gradient_bar, icons, key_hints, truncate, truncate_left};
 use crate::app::App;
+
+/// Rows the footer needs: every detail row and the borders.
+pub fn height(app: &App) -> u16 {
+    let g = &app.config.general;
+    8 + u16::from(g.md5_checksum) + u16::from(g.sha256_checksum)
+}
 
 pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
     let [jobs, meta, clip] =
@@ -35,18 +41,15 @@ fn counter(text: String, app: &App) -> Line<'static> {
 fn draw_jobs(frame: &mut Frame, app: &App, area: Rect) {
     let theme = &app.theme;
     let jobs = app.jobs.jobs();
-    let mut b = block(theme, app.border, "Processes", false);
+    let mut b = block(theme, app.border, "Jobs", false);
     if !jobs.is_empty() {
         b = b.title_bottom(counter(format!(" {}/{} ", app.jobs.running(), jobs.len()), app));
     }
     let inner = b.inner(area);
     frame.render_widget(b, area);
     if jobs.is_empty() {
-        let hint = match app.keymap.keys_for(Action::CancelJob) {
-            Some(k) => format!(" no running processes · {k} cancels the latest"),
-            None => " no running processes".into(),
-        };
-        return frame.render_widget(Paragraph::new(Line::styled(hint, Style::default().fg(theme.muted))), inner);
+        return frame
+            .render_widget(Paragraph::new(Line::styled(" Nothing running", Style::default().fg(theme.muted))), inner);
     }
 
     // Each job takes two lines (name, then progress bar) and a spacer.
@@ -105,7 +108,7 @@ fn draw_jobs(frame: &mut Frame, app: &App, area: Rect) {
         }
         let bar_w = width.saturating_sub(suffix.chars().count() + 2);
         let mut bar = vec![Span::raw(" ")];
-        bar.extend(gradient_bar(ratio, bar_w, theme.palette.blue, theme.palette.accent, theme.surface));
+        bar.extend(gradient_bar(ratio, bar_w, theme.palette.blue, theme.palette.accent, theme.border));
         bar.push(Span::styled(suffix, Style::default().fg(theme.muted)));
         lines.push(Line::from(bar));
         lines.push(Line::raw(""));
@@ -125,12 +128,12 @@ fn duration_text(t: std::time::Duration) -> String {
 
 fn draw_metadata(frame: &mut Frame, app: &App, area: Rect) {
     let theme = &app.theme;
-    let mut b = block(theme, app.border, "Metadata", false);
+    let mut b = block(theme, app.border, "Details", false);
     let Some(e) = app.panel().hovered() else {
         let inner = b.inner(area);
         frame.render_widget(b, area);
         return frame
-            .render_widget(Paragraph::new(Line::styled(" nothing selected", Style::default().fg(theme.muted))), inner);
+            .render_widget(Paragraph::new(Line::styled(" Nothing selected", Style::default().fg(theme.muted))), inner);
     };
     let inspected = app.inspection.path.as_ref() == Some(&e.path);
     let kind = match e.kind {
@@ -152,23 +155,21 @@ fn draw_metadata(frame: &mut Frame, app: &App, area: Rect) {
         .map(|t| DateTime::<Local>::from(t).format("%Y-%m-%d %H:%M:%S").to_string())
         .unwrap_or_else(|| "—".into());
     let mut rows = vec![
-        ("FileName", e.name.clone()),
-        ("FileType", kind),
+        ("Name", e.name.clone()),
+        ("Type", kind),
         (
-            "FileSize",
+            "Size",
             match app.dir_size(&e.path) {
                 Some(size) if e.kind == EntryKind::Dir => human_size(size),
                 _ if e.is_dir() => "—".into(),
                 _ => human_size(e.size),
             },
         ),
-        ("FileModifyDate", modified),
+        ("Modified", modified),
         ("Permissions", e.mode.map(|m| format!("{} ({:o})", permissions_string(m), m)).unwrap_or_else(|| "—".into())),
     ];
     let g = &app.config.general;
-    for (on, algo, key) in
-        [(g.md5_checksum, HashAlgo::Md5, "MD5Checksum"), (g.sha256_checksum, HashAlgo::Sha256, "SHA256Checksum")]
-    {
+    for (on, algo, key) in [(g.md5_checksum, HashAlgo::Md5, "MD5"), (g.sha256_checksum, HashAlgo::Sha256, "SHA-256")] {
         if !on || e.is_dir() {
             continue;
         }
@@ -182,18 +183,20 @@ fn draw_metadata(frame: &mut Frame, app: &App, area: Rect) {
     rows.push(("Path", e.path.to_string_lossy().into_owned()));
     let inner = b.inner(area);
     let shown = rows.len().min(inner.height as usize);
-    b = b.title_bottom(counter(format!(" {shown}/{} ", rows.len()), app));
+    if shown < rows.len() {
+        b = b.title_bottom(counter(format!(" {shown}/{} ", rows.len()), app));
+    }
     frame.render_widget(b, area);
 
-    let key_w = 16;
+    let key_w = 13;
     let value_w = (inner.width as usize).saturating_sub(key_w + 1);
     let lines: Vec<Line> = rows
         .into_iter()
         .map(|(k, v)| {
             let value = if k == "Path" { truncate_left(&v, value_w) } else { truncate(&v, value_w) };
             Line::from(vec![
-                Span::styled(format!(" {k:<width$}", width = key_w - 1), Style::default().fg(theme.fg)),
-                Span::styled(value, Style::default().fg(theme.muted)),
+                Span::styled(format!(" {k:<width$}", width = key_w - 1), Style::default().fg(theme.muted)),
+                Span::styled(value, Style::default().fg(theme.fg)),
             ])
         })
         .collect();
@@ -207,8 +210,15 @@ fn draw_clipboard(frame: &mut Frame, app: &App, area: Rect) {
         let inner = b.inner(area);
         frame.render_widget(b, area);
         let key = |a| app.keymap.keys_for(a).unwrap_or_else(|| "?".into());
-        let hint = format!(" empty · {} copy · {} cut", key(Action::Copy), key(Action::Cut));
-        return frame.render_widget(Paragraph::new(Line::styled(hint, Style::default().fg(theme.muted))), inner);
+        let lines = vec![
+            Line::styled(" Empty", Style::default().fg(theme.muted)),
+            Line::from(key_hints(
+                theme,
+                &[(&key(Action::Copy), "copy"), (&key(Action::Cut), "cut")],
+                inner.width as usize,
+            )),
+        ];
+        return frame.render_widget(Paragraph::new(lines), inner);
     };
     let verb = if clip.mode == TransferMode::Move { "cut" } else { "copy" };
     b = b.title_bottom(counter(format!(" {verb} · {} ", clip.paths.len()), app));
@@ -239,7 +249,7 @@ fn draw_clipboard(frame: &mut Frame, app: &App, area: Rect) {
         .collect();
     if overflow {
         lines.push(Line::styled(
-            format!(" {} item left....", clip.paths.len() - shown),
+            format!(" … and {} more", clip.paths.len() - shown),
             Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC),
         ));
     }

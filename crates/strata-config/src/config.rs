@@ -254,7 +254,7 @@ impl Default for General {
             git_status: true,
             dir_sizes: false,
             extra_columns: 0,
-            preview_border: false,
+            preview_border: true,
             line_numbers: false,
             sidebar: true,
             footer: true,

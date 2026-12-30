@@ -148,8 +148,8 @@ impl App {
                     MouseEventKind::ScrollDown => self.sidebar.move_by(1),
                     MouseEventKind::ScrollUp => self.sidebar.move_by(-1),
                     MouseEventKind::Down(MouseButton::Left) => {
-                        // Below the border, the title line and a blank line.
-                        let top = rect.y + 3;
+                        // Below the border.
+                        let top = rect.y + 1;
                         let row = y.saturating_sub(top) as usize + self.sidebar.offset;
                         if y >= top
                             && y + 1 < rect.y + rect.height
@@ -171,7 +171,7 @@ impl App {
                 MouseEventKind::Down(MouseButton::Left) => {
                     // Row 0 is the border, row 1 the column header.
                     let row = y.saturating_sub(rect.y + 2) as usize + self.layout.list_offset;
-                    if y >= rect.y + 2 && row < self.view_len() {
+                    if y >= rect.y + 2 && y + 1 < rect.y + rect.height && row < self.view_len() {
                         self.set_view_cursor(row);
                         if self.is_double_click(x, y) {
                             self.dispatch(Action::Open);

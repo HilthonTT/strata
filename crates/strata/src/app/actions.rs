@@ -503,7 +503,7 @@ impl App {
                     self.open_connection(conn);
                 }
             }
-            SidebarItem::Header(_) => {}
+            SidebarItem::Header(_) | SidebarItem::Spacer => {}
         }
     }
 

@@ -10,7 +10,7 @@ use ratatui::Frame;
 use strata_core::nas::{Protocol, Reachability};
 use strata_core::util::human_size;
 
-use super::{block, fit};
+use super::{block, fit, highlight, key_hints, list_row, scrollbar};
 use crate::app::App;
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -130,7 +130,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 i.checked_sub(saved).and_then(|row| ssh_addresses.get(row)).cloned().unwrap_or_else(|| c.url());
             let mut style = Style::default().fg(theme.fg);
             if i == app.nas.cursor {
-                style = style.bg(theme.cursor_bg).add_modifier(Modifier::BOLD);
+                style = style.add_modifier(Modifier::BOLD);
             }
             lines.push(Line::from(vec![
                 Span::styled(format!(" {dot} "), style.fg(color)),
@@ -141,10 +141,25 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 Span::styled(fit(&seen, seen_w), style.fg(theme.muted)),
             ]));
         }
+        let rows = Rect { y: inner.y + 1, height: inner.height.saturating_sub(1), ..inner };
         frame.render_widget(Paragraph::new(lines), inner);
+        if let Some(row) = list_row(rows, app.nas.cursor, offset) {
+            highlight(frame, row, theme.cursor_bg);
+        }
+        scrollbar(frame, &theme, list.right() - 1, rows, conns.len(), offset);
     }
-    let keys = " enter connect/open · a add · i import ssh host · t diagnose · u disconnect · r recheck · p save password · f forget password · e edit config · 1 files";
-    frame.render_widget(Paragraph::new(Line::styled(keys, Style::default().fg(theme.muted))), hint);
+    let hints = [
+        ("enter", "open"),
+        ("a", "add"),
+        ("i", "import ssh host"),
+        ("t", "diagnose"),
+        ("u", "disconnect"),
+        ("r", "recheck"),
+        ("p", "save password"),
+        ("f", "forget password"),
+        ("e", "edit config"),
+    ];
+    frame.render_widget(Paragraph::new(Line::from(key_hints(&theme, &hints, hint.width as usize))), hint);
 }
 
 fn ago(t: SystemTime) -> String {

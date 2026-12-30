@@ -11,16 +11,31 @@ use strata_sys::DiskInfo;
 #[derive(Debug, Clone)]
 pub enum SidebarItem {
     Header(&'static str),
-    Place { label: String, path: PathBuf, icon: &'static str },
+    /// Blank line between two sections.
+    Spacer,
+    Place {
+        label: String,
+        path: PathBuf,
+        icon: &'static str,
+    },
     Pinned(PathBuf),
-    Disk { label: String, mount: PathBuf, ratio: f64, network: bool, removable: bool },
+    Disk {
+        label: String,
+        mount: PathBuf,
+        ratio: f64,
+        network: bool,
+        removable: bool,
+    },
     Connection(String),
-    Tag { name: String, count: usize },
+    Tag {
+        name: String,
+        count: usize,
+    },
 }
 
 impl SidebarItem {
     pub fn selectable(&self) -> bool {
-        !matches!(self, SidebarItem::Header(_))
+        !matches!(self, SidebarItem::Header(_) | SidebarItem::Spacer)
     }
 }
 
@@ -77,7 +92,14 @@ impl Sidebar {
                 _ => {}
             }
         }
-        self.items = items;
+        // Set the sections apart with a blank line.
+        self.items = Vec::with_capacity(items.len() + sections.len());
+        for item in items {
+            if matches!(item, SidebarItem::Header(_)) && !self.items.is_empty() {
+                self.items.push(SidebarItem::Spacer);
+            }
+            self.items.push(item);
+        }
         self.cursor = self.cursor.min(self.items.len().saturating_sub(1));
         if !self.items.get(self.cursor).is_some_and(SidebarItem::selectable) {
             self.move_by(1);

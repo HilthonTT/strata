@@ -1,5 +1,5 @@
-//! File panels, styled after superfile: a search line, `>` cursor, icons,
-//! git markers and a mode/position footer on the border.
+//! File panels: a filter line, a highlighted cursor row, icons, git markers
+//! and a mode/position footer on the border.
 
 use chrono::{DateTime, Local};
 use ratatui::layout::{Constraint, Layout, Rect, Size};
@@ -14,7 +14,7 @@ use strata_core::util::{human_size, permissions_string};
 use strata_core::EntryKind;
 use unicode_width::UnicodeWidthStr;
 
-use super::{block, fit, icons, panels_focused, tag_color, truncate, truncate_left};
+use super::{block, fit, highlight, icons, list_row, panels_focused, scrollbar, tag_color, truncate, truncate_left};
 use crate::app::mouse::Crumb;
 use crate::app::panel::Panel;
 use crate::app::thumbs::{Grid, Slot};
@@ -107,7 +107,7 @@ fn draw_panel(frame: &mut Frame, app: &mut App, index: usize, area: Rect) -> Cru
     let search_icon = if general.icons { "\u{f002}" } else { "/" };
     let search = if panel.filter.is_empty() {
         let key = app.keymap.keys_for(Action::Filter).unwrap_or_else(|| "/".into());
-        Line::styled(format!(" {search_icon} ({key}) Type something"), muted)
+        Line::styled(format!(" {search_icon} {key} to filter"), muted)
     } else {
         let mut spans = vec![
             Span::styled(format!(" {search_icon} "), Style::default().fg(theme.palette.accent)),
@@ -128,10 +128,10 @@ fn draw_panel(frame: &mut Frame, app: &mut App, index: usize, area: Rect) -> Cru
     }
     if panel.len() == 0 {
         let msg = match (panel.loading, panel.filter.is_empty() && panel.flat.is_none()) {
-            (true, _) if panel.flat.is_some() => "   searching…",
-            (true, _) => "   loading…",
-            (false, true) => "   empty directory",
-            (false, false) => "   no matches · esc goes back",
+            (true, _) if panel.flat.is_some() => " searching…",
+            (true, _) => " loading…",
+            (false, true) => " This folder is empty",
+            (false, false) => " No matches · esc goes back",
         };
         frame.render_widget(Paragraph::new(Line::styled(msg, muted)), list);
         return crumb;
@@ -184,8 +184,7 @@ fn draw_panel(frame: &mut Frame, app: &mut App, index: usize, area: Rect) -> Cru
             }
 
             let cursor_style = Style::default().fg(if focused { theme.palette.accent } else { theme.muted });
-            let mut spans =
-                vec![Span::styled(if is_cursor { "> " } else { "  " }, cursor_style.add_modifier(Modifier::BOLD))];
+            let mut spans = vec![Span::styled(if is_cursor { "▌ " } else { "  " }, cursor_style)];
             if checkbox_w > 0 {
                 let (glyph, color) = if marked { ("\u{f0132} ", theme.marked) } else { ("\u{f0131} ", theme.muted) };
                 spans.push(Span::styled(glyph, Style::default().fg(color)));
@@ -264,6 +263,10 @@ fn draw_panel(frame: &mut Frame, app: &mut App, index: usize, area: Rect) -> Cru
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), list);
+    if let Some(row) = list_row(list, panel.cursor, panel.offset) {
+        highlight(frame, row, if focused { theme.cursor_bg } else { theme.surface });
+    }
+    scrollbar(frame, theme, area.right() - 1, list, panel.len(), panel.offset);
     crumb
 }
 

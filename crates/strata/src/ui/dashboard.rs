@@ -1,15 +1,15 @@
 //! Dashboard: disk capacity, free-space chart, disk I/O, memory pressure
 //! and disk usage of the current directory.
 
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Bar, BarChart, BarGroup, Paragraph, Sparkline};
+use ratatui::widgets::{Paragraph, Sparkline};
 use ratatui::Frame;
 use strata_core::util::human_size;
 use strata_sys::Pressure;
 
-use super::{bar, block, fit, truncate};
+use super::{bar, block, fit, highlight, list_row, scrollbar, truncate};
 use crate::app::{short_path, App};
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -125,34 +125,34 @@ fn draw_memory(frame: &mut Frame, app: &App, area: Rect) {
 
 fn draw_free_chart(frame: &mut Frame, app: &App, area: Rect) {
     let theme = &app.theme;
-    let b = block(theme, app.border, "Free space (GiB)", false);
+    let b = block(theme, app.border, "Free space", false);
     let inner = b.inner(area);
     frame.render_widget(b, area);
     let disks: Vec<_> = app.metrics.disks.iter().filter(|d| d.total > 0).take(8).collect();
     if disks.is_empty() {
         return;
     }
-    let bar_width = ((inner.width as usize / disks.len()).saturating_sub(1)).clamp(3, 9) as u16;
-    let bars: Vec<Bar> = disks
+    let largest = disks.iter().map(|d| d.available).max().unwrap_or(0).max(1);
+    let width = inner.width as usize;
+    let name_w = (width / 4).clamp(6, 16);
+    let bar_w = width.saturating_sub(name_w + 13).max(4);
+    let lines: Vec<Line> = disks
         .iter()
         .enumerate()
+        .take(inner.height as usize)
         .map(|(i, d)| {
-            let gib = d.available / (1024 * 1024 * 1024);
             let label =
                 d.mount_point.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into());
-            Bar::default()
-                .value(gib)
-                .label(Line::from(truncate(&label, bar_width as usize)))
-                .style(Style::default().fg(theme.chart[i % theme.chart.len()]))
-                .value_style(Style::default().fg(theme.bg).bg(theme.chart[i % theme.chart.len()]))
+            let (done, rest) = bar(d.available as f64 / largest as f64, bar_w);
+            Line::from(vec![
+                Span::styled(fit(&format!(" {label}"), name_w), Style::default().fg(theme.fg)),
+                Span::styled(done, Style::default().fg(theme.chart[i % theme.chart.len()])),
+                Span::styled(rest, Style::default().fg(theme.border)),
+                Span::styled(format!(" {:>10}", human_size(d.available)), Style::default().fg(theme.muted)),
+            ])
         })
         .collect();
-    let chart = BarChart::default()
-        .data(BarGroup::default().bars(&bars))
-        .bar_width(bar_width)
-        .bar_gap(1)
-        .direction(Direction::Vertical);
-    frame.render_widget(chart, inner);
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 fn draw_io(frame: &mut Frame, app: &App, area: Rect) {
@@ -253,7 +253,7 @@ fn draw_usage(frame: &mut Frame, app: &mut App, area: Rect) {
     let b = block(&theme, app.border, &title, true);
     let inner = b.inner(area);
     frame.render_widget(b, area);
-    app.layout.list = Some(Rect { y: area.y.saturating_sub(1), ..area });
+    app.layout.list = Some(Rect { y: area.y.saturating_sub(1), height: area.height + 1, ..area });
     let Some(usage) = &app.dashboard.usage else {
         return;
     };
@@ -275,17 +275,23 @@ fn draw_usage(frame: &mut Frame, app: &mut App, area: Rect) {
             let (done, rest) = bar(ratio, bar_w);
             let mut style = Style::default().fg(if item.is_dir { theme.dir } else { theme.fg });
             if i == cursor {
-                style = style.bg(theme.cursor_bg).add_modifier(Modifier::BOLD);
+                style = style.add_modifier(Modifier::BOLD);
             }
             let name = format!(" {}{}", item.name, if item.is_dir { "/" } else { "" });
             Line::from(vec![
                 Span::styled(fit(&name, name_w), style),
                 Span::styled(format!("{:>10} ", human_size(item.size)), style.fg(theme.muted)),
                 Span::styled(done, Style::default().fg(theme.chart[0])),
-                Span::styled(rest, Style::default().fg(theme.border)),
+                // The usual track colour is the cursor row's background.
+                Span::styled(rest, Style::default().fg(if i == cursor { theme.surface } else { theme.border })),
                 Span::styled(format!(" {:>5.1}%", ratio * 100.0), Style::default().fg(theme.muted)),
             ])
         })
         .collect();
+    let total = usage.items.len();
     frame.render_widget(Paragraph::new(lines), inner);
+    if let Some(row) = list_row(inner, cursor, offset).filter(|_| total > 0) {
+        highlight(frame, row, theme.cursor_bg);
+    }
+    scrollbar(frame, &theme, area.right() - 1, inner, total, offset);
 }

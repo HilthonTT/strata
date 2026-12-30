@@ -1,4 +1,5 @@
-//! Sidebar in superfile's style: a title, ruled section headers and a `>` cursor.
+//! Sidebar: quiet section headings, places with the current one marked, and
+//! disks with a small usage meter.
 
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -8,9 +9,12 @@ use ratatui::Frame;
 use strata_core::nas::Reachability;
 use unicode_width::UnicodeWidthStr;
 
-use super::{block, tag_color, truncate};
+use super::{bar, block, highlight, list_row, scrollbar, tag_color, truncate};
 use crate::app::sidebar::SidebarItem;
 use crate::app::{App, Focus};
+
+/// Columns of a disk's usage meter.
+const METER: usize = 6;
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     let focused = app.focus == Focus::Sidebar && app.overlay.is_none();
@@ -18,21 +22,12 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     let inner = b.inner(area);
     frame.render_widget(b, area);
     app.layout.sidebar = Some(area);
-    if inner.height < 3 {
+    if inner.height == 0 {
         return;
     }
 
-    // Title line, then a blank line, then the items.
     let icons_on = app.config.general.icons;
-    let theme = &app.theme;
-    let title = format!("{}strata", if icons_on { "\u{f07c} " } else { "" });
-    let pad = (inner.width as usize).saturating_sub(title.width()) / 2;
-    let title_line = Line::styled(
-        format!("{}{title}", " ".repeat(pad)),
-        Style::default().fg(theme.palette.accent).add_modifier(Modifier::BOLD),
-    );
-    frame.render_widget(Paragraph::new(title_line), Rect { height: 1, ..inner });
-    let list = Rect { y: inner.y + 2, height: inner.height - 2, ..inner };
+    let list = inner;
 
     let height = list.height as usize;
     let sb = &mut app.sidebar;
@@ -54,25 +49,22 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         .take(height)
         .map(|(i, item)| {
             let is_cursor = i == sb.cursor && focused;
-            let cursor = Span::styled(
-                if is_cursor { "> " } else { "  " },
-                Style::default().fg(theme.palette.accent).add_modifier(Modifier::BOLD),
-            );
+            let here = match item {
+                SidebarItem::Place { path, .. } | SidebarItem::Pinned(path) => active_dir.as_ref() == Some(path),
+                _ => false,
+            };
+            let cursor =
+                Span::styled(if is_cursor || here { "▌ " } else { "  " }, Style::default().fg(theme.palette.accent));
             let mut style = Style::default().fg(theme.fg);
             if is_cursor {
                 style = style.add_modifier(Modifier::BOLD);
             }
             match item {
+                SidebarItem::Spacer => Line::default(),
                 SidebarItem::Header(h) => {
-                    let label = format!(" {} {h} ", icon(header_icon(h), "•"));
-                    let rule = "─".repeat(width.saturating_sub(label.width() + 1));
-                    Line::from(vec![
-                        Span::styled(label, Style::default().fg(theme.title).add_modifier(Modifier::BOLD)),
-                        Span::styled(rule, Style::default().fg(theme.border)),
-                    ])
+                    Line::styled(format!(" {h}"), Style::default().fg(theme.muted).add_modifier(Modifier::BOLD))
                 }
-                SidebarItem::Place { label, path, icon: nerd } => {
-                    let here = active_dir.as_ref() == Some(path);
+                SidebarItem::Place { label, icon: nerd, .. } => {
                     let s = if here { style.fg(theme.palette.accent) } else { style };
                     Line::from(vec![
                         cursor,
@@ -84,7 +76,6 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_else(|| path.display().to_string());
-                    let here = active_dir.as_ref() == Some(path);
                     let s = if here { style.fg(theme.palette.accent) } else { style };
                     Line::from(vec![cursor, Span::styled(truncate(&name, width - 2), s)])
                 }
@@ -95,12 +86,18 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                         (false, true) => icon("\u{f052} ", "⏏ "),
                         (false, false) => icon("\u{f0a0} ", ""),
                     };
-                    let name_w = width.saturating_sub(2 + glyph.width() + pct.width() + 1);
+                    let room = width.saturating_sub(2 + glyph.width() + pct.width() + 1);
+                    // The meter gives way to long names.
+                    let meter_w = if label.width() + 1 + METER <= room { METER } else { 0 };
+                    let name_w = room.saturating_sub(meter_w);
+                    let (done, rest) = bar(*ratio, meter_w);
                     Line::from(vec![
                         cursor,
                         Span::styled(glyph, Style::default().fg(theme.muted)),
-                        Span::styled(format!("{:<name_w$} ", truncate(label, name_w)), style),
-                        Span::styled(pct, Style::default().fg(theme.level(*ratio))),
+                        Span::styled(format!("{:<name_w$}", truncate(label, name_w)), style),
+                        Span::styled(done, Style::default().fg(theme.level(*ratio))),
+                        Span::styled(rest, Style::default().fg(theme.border)),
+                        Span::styled(format!(" {pct}"), Style::default().fg(theme.muted)),
                     ])
                 }
                 SidebarItem::Connection(name) => {
@@ -130,15 +127,10 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
             }
         })
         .collect();
+    let (cursor, offset, total) = (sb.cursor, sb.offset, sb.items.len());
     frame.render_widget(Paragraph::new(lines), list);
-}
-
-fn header_icon(header: &str) -> &'static str {
-    match header {
-        "Pinned" => "\u{f08d}",
-        "Disks" => "\u{f0a0}",
-        "Network" => "\u{f0c2}",
-        "Tags" => "\u{f02c}",
-        _ => "\u{f015}",
+    if let Some(row) = list_row(list, cursor, offset).filter(|_| focused) {
+        highlight(frame, row, theme.cursor_bg);
     }
+    scrollbar(frame, theme, area.right() - 1, list, total, offset);
 }

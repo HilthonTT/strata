@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Local};
-use ratatui::layout::{Rect, Size};
+use ratatui::layout::{Margin, Rect, Size};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
@@ -9,7 +9,7 @@ use ratatui::Frame;
 use ratatui_image::Image;
 use strata_core::util::human_size;
 
-use super::{block, icons, truncate};
+use super::{block, icons, scrollbar, truncate};
 use crate::app::preview::PreviewContent;
 use crate::app::App;
 
@@ -28,11 +28,12 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         };
         b = b.title_bottom(Line::styled(info, Style::default().fg(theme.muted)).right_aligned());
     }
-    // Borderless by default, like superfile: just a one-column gutter.
-    let inner = if app.config.general.preview_border {
+    // Without a border there is just a one-column gutter.
+    let bordered = app.config.general.preview_border;
+    let inner = if bordered {
         let inner = b.inner(area);
         frame.render_widget(b, area);
-        inner
+        inner.inner(Margin { horizontal: 1, vertical: 0 })
     } else {
         Rect { x: area.x + 1, width: area.width.saturating_sub(1), ..area }
     };
@@ -121,6 +122,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 .collect();
             frame.render_widget(Paragraph::new(text), inner);
             // Where we are, once the file is longer than the preview.
+            if bordered {
+                scrollbar(frame, theme, area.right() - 1, inner, total, scroll);
+            }
             if total > inner.height as usize && inner.height > 0 {
                 let label = format!(" {}–{} / {total} ", scroll + 1, (scroll + inner.height as usize).min(total));
                 let w = label.chars().count() as u16;

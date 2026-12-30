@@ -10,7 +10,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use strata_core::util::human_size;
 
-use super::{bar, block, fit, truncate_left};
+use super::{bar, block, fit, highlight, key_hints, list_row, scrollbar, truncate_left};
 use crate::app::{short_path, App};
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -68,27 +68,42 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         let (done, rest) = bar(ratio, bar_w);
         let mut style = Style::default().fg(if item.is_dir { theme.dir } else { theme.fg });
         if i == u.cursor {
-            style = style.bg(theme.cursor_bg).add_modifier(Modifier::BOLD);
+            style = style.add_modifier(Modifier::BOLD);
         }
         let files = if item.is_dir { item.files.to_string() } else { String::new() };
         let name = format!("{}{}", item.name, if item.is_dir { "/" } else { "" });
         lines.push(Line::from(vec![
             Span::styled(format!(" {:>10}  ", human_size(item.size)), style.fg(theme.muted)),
             Span::styled(done, Style::default().fg(theme.chart[0])),
-            Span::styled(rest, Style::default().fg(theme.border)),
+            // The usual track colour is the cursor row's background.
+            Span::styled(rest, Style::default().fg(if i == u.cursor { theme.surface } else { theme.border })),
             Span::styled(format!(" {:>5.1}%", ratio * 100.0), Style::default().fg(theme.muted)),
             Span::styled(format!(" {files:>9}  "), style.fg(theme.muted)),
             Span::styled(fit(&name, name_w), style),
         ]));
     }
+    let (cursor, total) = (u.cursor, items.len());
     app.layout.list_offset = offset;
     frame.render_widget(Paragraph::new(lines), inner);
+    let rows = Rect { y: inner.y + 1, height: inner.height.saturating_sub(1), ..inner };
+    if let Some(row) = list_row(rows, cursor, offset).filter(|_| total > 0) {
+        highlight(frame, row, theme.cursor_bg);
+    }
+    scrollbar(frame, &theme, list.right() - 1, rows, total, offset);
     draw_hint(frame, app, hint);
 }
 
 fn draw_hint(frame: &mut Frame, app: &App, area: Rect) {
-    let keys = " l/enter open · h up · d d trash · D delete · r rescan · s sort · o show in files · 1 files";
-    frame.render_widget(Paragraph::new(Line::styled(keys, Style::default().fg(app.theme.muted))), area);
+    let hints = [
+        ("enter", "open"),
+        ("h", "up"),
+        ("d d", "trash"),
+        ("D", "delete"),
+        ("r", "rescan"),
+        ("s", "sort"),
+        ("o", "show in files"),
+    ];
+    frame.render_widget(Paragraph::new(Line::from(key_hints(&app.theme, &hints, area.width as usize))), area);
 }
 
 /// `just now`, `5m ago`, `2h ago`.

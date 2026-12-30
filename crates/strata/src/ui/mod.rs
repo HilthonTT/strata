@@ -32,7 +32,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let [top, main, footer, bottom] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(5),
-        Constraint::Length(if show_footer { 10 } else { 0 }),
+        Constraint::Length(if show_footer { footer::height(app) } else { 0 }),
         Constraint::Length(1),
     ])
     .areas(area);
@@ -220,6 +220,74 @@ pub fn truncate_left(s: &str, width: usize) -> String {
     out.into_iter().rev().collect()
 }
 
+/// Paints a full-width background over a row that is already drawn.
+pub fn highlight(frame: &mut Frame, row: Rect, bg: Color) {
+    frame.buffer_mut().set_style(row, Style::default().bg(bg));
+}
+
+/// Row `index` of a list that starts at `offset`, when it is on screen.
+pub fn list_row(list: Rect, index: usize, offset: usize) -> Option<Rect> {
+    let row = index.checked_sub(offset).filter(|&r| r < list.height as usize)?;
+    Some(Rect { y: list.y + row as u16, height: 1, ..list })
+}
+
+/// Draws a scroll thumb over a box's right border when `total` rows don't
+/// fit. `list` is the area the rows are in, next to that border.
+pub fn scrollbar(frame: &mut Frame, theme: &Theme, border_x: u16, list: Rect, total: usize, offset: usize) {
+    let height = list.height as usize;
+    let Some((start, len)) = scroll_thumb(height, total, offset) else { return };
+    let buf = frame.buffer_mut();
+    for y in start..start + len {
+        if let Some(cell) = buf.cell_mut((border_x, list.y + y as u16)) {
+            cell.set_symbol("┃").set_fg(theme.muted);
+        }
+    }
+}
+
+/// Start and length of the scroll thumb, `None` when everything fits.
+fn scroll_thumb(height: usize, total: usize, offset: usize) -> Option<(usize, usize)> {
+    if height == 0 || total <= height {
+        return None;
+    }
+    let len = (height * height / total).max(1);
+    let last = total - height;
+    Some(((height - len) * offset.min(last) / last, len))
+}
+
+/// `key label` pairs for a hint line, as many as fit in `width`.
+pub fn key_hints(theme: &Theme, hints: &[(&str, &str)], width: usize) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    let mut used = 1;
+    for (key, label) in hints {
+        used += key.width() + label.width() + 3;
+        if used > width {
+            break;
+        }
+        spans.push(Span::styled(format!(" {key}"), Style::default().fg(theme.fg).add_modifier(Modifier::BOLD)));
+        spans.push(Span::styled(format!(" {label} "), Style::default().fg(theme.muted)));
+    }
+    spans
+}
+
+/// Fades what is already drawn, so a dialog on top of it stands out.
+pub fn dim(frame: &mut Frame, theme: &Theme) {
+    let fade = |c: Color| match (c, theme.palette.bg) {
+        (Color::Rgb(r, g, b), Color::Rgb(r2, g2, b2)) => {
+            let mix = |a: u8, b: u8| ((a as u16 * 2 + b as u16 * 3) / 5) as u8;
+            Color::Rgb(mix(r, r2), mix(g, g2), mix(b, b2))
+        }
+        (c, _) => c,
+    };
+    for cell in &mut frame.buffer_mut().content {
+        // Terminal image protocols keep data in the cell, even in its colour.
+        if cell.symbol().contains(['\u{1b}', '\u{10eeee}']) {
+            continue;
+        }
+        cell.fg = fade(cell.fg);
+        cell.bg = fade(cell.bg);
+    }
+}
+
 /// A progress bar whose filled part fades from `from` to `to`.
 pub fn gradient_bar(ratio: f64, width: usize, from: Color, to: Color, empty: Color) -> Vec<Span<'static>> {
     let filled = (ratio.clamp(0.0, 1.0) * width as f64).round() as usize;
@@ -227,7 +295,7 @@ pub fn gradient_bar(ratio: f64, width: usize, from: Color, to: Color, empty: Col
     (0..width)
         .map(|i| {
             if i >= filled {
-                return Span::styled("█", Style::default().fg(empty));
+                return Span::styled("━", Style::default().fg(empty));
             }
             let t = if width > 1 { i as f64 / (width - 1) as f64 } else { 0.0 };
             let color = match (from, to) {
@@ -236,7 +304,7 @@ pub fn gradient_bar(ratio: f64, width: usize, from: Color, to: Color, empty: Col
                 }
                 _ => from,
             };
-            Span::styled("█", Style::default().fg(color))
+            Span::styled("━", Style::default().fg(color))
         })
         .collect()
 }
@@ -248,17 +316,18 @@ pub fn fit(s: &str, width: usize) -> String {
     format!("{t}{}", " ".repeat(pad))
 }
 
-/// A text progress bar like `████▌░░░`.
+/// The filled and empty parts of a slim meter like `━━━━╸━━━`, which stays
+/// separate from the rows above and below it.
 pub fn bar(ratio: f64, width: usize) -> (String, String) {
     let ratio = ratio.clamp(0.0, 1.0);
     let filled = ratio * width as f64;
     let full = filled.floor() as usize;
-    let mut done = "█".repeat(full);
+    let mut done = "━".repeat(full);
     if full < width && filled - full as f64 >= 0.5 {
-        done.push('▌');
+        done.push('╸');
     }
     let rest = width.saturating_sub(done.chars().count());
-    (done, "░".repeat(rest))
+    (done, "━".repeat(rest))
 }
 
 pub fn centered(area: Rect, width: u16, height: u16) -> Rect {
@@ -277,8 +346,27 @@ mod tests {
         assert_eq!(truncate_left("/home/me/code/strata", 10), "…de/strata");
         assert_eq!(gradient_bar(0.5, 4, Color::Red, Color::Blue, Color::Gray).len(), 4);
         assert_eq!(fit("ab", 4), "ab  ");
-        assert_eq!(bar(0.5, 4), ("██".to_string(), "░░".to_string()));
-        assert_eq!(bar(1.0, 3).0, "███");
+        assert_eq!(bar(0.5, 4), ("━━".to_string(), "━━".to_string()));
+        assert_eq!(bar(1.0, 3).0, "━━━");
+        assert_eq!(bar(0.5, 3).0, "━╸");
+    }
+
+    #[test]
+    fn scroll_thumb_tracks_the_offset() {
+        assert_eq!(scroll_thumb(10, 10, 0), None, "everything fits");
+        assert_eq!(scroll_thumb(0, 5, 0), None);
+        assert_eq!(scroll_thumb(10, 20, 0), Some((0, 5)));
+        assert_eq!(scroll_thumb(10, 20, 10), Some((5, 5)), "the end touches the bottom");
+        assert_eq!(scroll_thumb(10, 20, 99), Some((5, 5)));
+        assert_eq!(scroll_thumb(4, 1000, 0), Some((0, 1)));
+    }
+
+    #[test]
+    fn hints_stop_before_the_edge() {
+        let theme = strata_config::theme::builtin().remove(0);
+        assert_eq!(key_hints(&theme, &[("a", "add"), ("q", "quit")], 80).len(), 4);
+        assert_eq!(key_hints(&theme, &[("a", "add"), ("q", "quit")], 10).len(), 2);
+        assert!(key_hints(&theme, &[("a", "add")], 3).is_empty());
     }
 
     #[test]

@@ -8,9 +8,9 @@ use ratatui::widgets::{Clear, Paragraph, Wrap};
 use ratatui::Frame;
 use strata_core::util::human_size;
 use strata_core::Entry;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::{block, centered, fit, truncate};
+use super::{block, centered, dim, fit, scrollbar, truncate};
 use crate::app::overlay::{ConflictState, Overlay, PickerState, RenamePreview};
 use crate::app::{App, View};
 
@@ -19,6 +19,9 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
         which_key(frame, app, area);
     }
     let Some(overlay) = &app.overlay else { return };
+    if matches!(overlay, Overlay::Confirm(_) | Overlay::Conflict(_) | Overlay::Help { .. } | Overlay::Text(_)) {
+        dim(frame, &app.theme);
+    }
     match overlay {
         Overlay::Input(input) => {
             let rect = centered(area, 64.max(input.prompt.width() as u16 + 8), 3);
@@ -34,13 +37,13 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
                 if input.masked { "•".repeat(input.value.chars().count()) } else { input.value.clone() };
             // Scroll horizontally so the cursor stays visible.
             let before: String = shown.chars().take(input.cursor).collect();
-            let skip = before.width().saturating_sub(inner.width.saturating_sub(2) as usize);
+            let (skip, x) = scroll_input(&before, inner.width.saturating_sub(2) as usize);
             let visible: String = shown.chars().skip(skip).collect();
             frame.render_widget(
                 Paragraph::new(Line::styled(format!(" {visible}"), Style::default().fg(app.theme.fg))),
                 inner,
             );
-            let x = inner.x + 1 + (before.width() - skip) as u16;
+            let x = inner.x + 1 + x as u16;
             frame.set_cursor_position(Position::new(x.min(inner.right().saturating_sub(1)), inner.y));
         }
         Overlay::Picker(picker) => draw_picker(frame, app, picker, area),
@@ -53,16 +56,17 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
             let b = block(&app.theme, app.border, "Confirm", true);
             let inner = b.inner(rect);
             frame.render_widget(b, rect);
+            let chip = |bg| Style::default().bg(bg).fg(app.theme.palette.bg).add_modifier(Modifier::BOLD);
             let lines = vec![
                 Line::styled(c.message.as_str(), Style::default().fg(app.theme.fg)),
                 Line::raw(""),
                 Line::from(vec![
-                    Span::styled("[y]", Style::default().fg(app.theme.success).add_modifier(Modifier::BOLD)),
-                    Span::styled("es   ", Style::default().fg(app.theme.muted)),
-                    Span::styled("[n]", Style::default().fg(app.theme.error).add_modifier(Modifier::BOLD)),
-                    Span::styled("o", Style::default().fg(app.theme.muted)),
+                    Span::styled(" y ", chip(app.theme.success)),
+                    Span::styled(" Yes    ", Style::default().fg(app.theme.fg)),
+                    Span::styled(" n ", chip(app.theme.error)),
+                    Span::styled(" No", Style::default().fg(app.theme.fg)),
                     Span::styled(
-                        if c.action.is_destructive() { "   (press y to confirm)" } else { "   (enter = yes)" },
+                        if c.action.is_destructive() { "    press y to confirm" } else { "    enter = yes" },
                         Style::default().fg(app.theme.muted),
                     ),
                 ]),
@@ -75,6 +79,21 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
         Overlay::Help { scroll } => draw_help(frame, app, area, *scroll),
         Overlay::Text(t) => draw_text(frame, app, area, &t.title, &t.lines, t.scroll, t.colored),
     }
+}
+
+/// How many leading characters of a prompt to skip so the text before the
+/// cursor fits in `room` columns, and the column the cursor lands on.
+fn scroll_input(before: &str, room: usize) -> (usize, usize) {
+    let mut width = before.width();
+    let mut skip = 0;
+    for c in before.chars() {
+        if width <= room {
+            break;
+        }
+        width -= c.width().unwrap_or(0).min(width);
+        skip += 1;
+    }
+    (skip, width)
 }
 
 /// One name clash of a paste at a time, Midnight Commander style: both
@@ -238,7 +257,7 @@ fn draw_picker(frame: &mut Frame, app: &App, picker: &PickerState, area: Rect) {
                 base = base.bg(theme.cursor_bg).add_modifier(Modifier::BOLD);
             }
             let text = truncate(&picker.items[m.index], width.saturating_sub(3));
-            let mut spans = vec![Span::styled(if selected { " ▶ " } else { "   " }, base.fg(theme.palette.accent))];
+            let mut spans = vec![Span::styled(if selected { "▌  " } else { "   " }, base.fg(theme.palette.accent))];
             for (ci, ch) in text.chars().enumerate() {
                 let style = if m.positions.contains(&(ci as u32)) { base.fg(theme.palette.accent) } else { base };
                 spans.push(Span::styled(ch.to_string(), style));
@@ -249,6 +268,7 @@ fn draw_picker(frame: &mut Frame, app: &App, picker: &PickerState, area: Rect) {
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), list);
+    scrollbar(frame, theme, rect.right() - 1, list, picker.matches.len(), offset);
 }
 
 /// A menu box just below and right of the pointer, moved back on screen
@@ -265,24 +285,23 @@ fn menu_rect(area: Rect, (x, y): (u16, u16), picker: &PickerState, query_rows: u
 
 fn draw_help(frame: &mut Frame, app: &App, area: Rect, scroll: usize) {
     let theme = &app.theme;
-    let mut lines = vec![Line::styled(
-        " Keys (customise under [keys] in config.toml)",
-        Style::default().fg(theme.title).add_modifier(Modifier::BOLD),
-    )];
-    for (keys, desc) in app.keymap.describe() {
-        lines.push(Line::from(vec![
-            Span::styled(format!("  {}", fit(&keys, 22)), Style::default().fg(theme.palette.accent)),
-            Span::styled(desc, Style::default().fg(theme.fg)),
-        ]));
-    }
     let section =
         |title: &str| Line::styled(format!(" {title}"), Style::default().fg(theme.title).add_modifier(Modifier::BOLD));
     let row = |k: &str, d: &str| {
         Line::from(vec![
-            Span::styled(format!("  {}", fit(k, 22)), Style::default().fg(theme.palette.accent)),
-            Span::styled(d.to_string(), Style::default().fg(theme.fg)),
+            Span::styled(format!("  {} ", fit(k, 21)), Style::default().fg(theme.fg).add_modifier(Modifier::BOLD)),
+            Span::styled(d.to_string(), Style::default().fg(theme.muted)),
         ])
     };
+    let mut lines = vec![Line::styled(
+        " Change any key under [keys] in config.toml",
+        Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC),
+    )];
+    for (title, rows) in app.keymap.describe_sections() {
+        lines.push(Line::raw(""));
+        lines.push(section(title));
+        lines.extend(rows.iter().map(|(keys, desc)| row(keys, desc)));
+    }
     lines.push(Line::raw(""));
     lines.push(section("Docker view"));
     for (k, d) in [
@@ -326,7 +345,7 @@ fn draw_help(frame: &mut Frame, app: &App, area: Rect, scroll: usize) {
         }
     }
     let strings: Vec<Line> = lines;
-    let rect = centered(area, 86, area.height.saturating_sub(4));
+    let rect = centered(area, 98, area.height.saturating_sub(4));
     render_scrollable(frame, app, rect, "Help · j/k scroll · q close", strings, scroll);
 }
 
@@ -385,6 +404,7 @@ fn render_scrollable(frame: &mut Frame, app: &App, rect: Rect, title: &str, line
     frame.render_widget(b, rect);
     let visible: Vec<Line> = lines.into_iter().skip(scroll).take(inner.height as usize).collect();
     frame.render_widget(Paragraph::new(visible), inner);
+    scrollbar(frame, &app.theme, rect.right() - 1, inner, total, scroll);
 }
 
 /// Shows what can follow a pending key prefix like `g`.
@@ -405,7 +425,8 @@ fn which_key(frame: &mut Frame, app: &App, area: Rect) {
     let rect =
         Rect::new(area.right().saturating_sub(width + 1), area.bottom().saturating_sub(height + 2), width, height);
     frame.render_widget(Clear, rect);
-    let b = block(&app.theme, app.border, "keys", true);
+    let title = format!("{} …", strata_config::keymap::format_sequence(&app.pending_keys));
+    let b = block(&app.theme, app.border, &title, true);
     let inner = b.inner(rect);
     frame.render_widget(b, rect);
     let lines: Vec<Line> = options
@@ -425,7 +446,16 @@ fn which_key(frame: &mut Frame, app: &App, area: Rect) {
 
 #[cfg(test)]
 mod tests {
-    use super::wrapped_lines;
+    use super::{scroll_input, wrapped_lines};
+
+    #[test]
+    fn prompts_scroll_by_characters_not_columns() {
+        assert_eq!(scroll_input("short", 10), (0, 5));
+        assert_eq!(scroll_input("abcdefgh", 5), (3, 5));
+        // Each of these takes two columns: skipping one frees two.
+        assert_eq!(scroll_input("日本語日本", 6), (2, 6));
+        assert_eq!(scroll_input("日本語", 5), (1, 4));
+    }
 
     #[test]
     fn counts_word_wrapped_lines() {

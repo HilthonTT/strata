@@ -137,6 +137,46 @@ actions! {
     QuitCd => "quit_cd", "Quit and cd the shell to this directory";
 }
 
+/// Headings of the help screen, in the order they are shown.
+const SECTIONS: &[&str] = &[
+    "Navigate",
+    "Select",
+    "Files",
+    "Search",
+    "Panels & tabs",
+    "Preview",
+    "View",
+    "Jobs",
+    "General",
+    "Commands",
+    "Plugins",
+];
+
+impl Action {
+    /// The help screen heading this action belongs under.
+    pub fn section(self) -> &'static str {
+        use Action::*;
+        match self {
+            Up | Down | Top | Bottom | PageUp | PageDown | HalfPageUp | HalfPageDown | Parent | Open | Left | Right
+            | Back | Forward | History | Home | Root | Jump => "Navigate",
+            ToggleSelect | SelectAll | InvertSelection | Clear | VisualMode | SelectDown | SelectUp => "Select",
+            Copy | Cut | Paste | CopyToOther | MoveToOther | Delete | DeletePermanent | Rename | BulkRename
+            | RenamePattern | NewFile | NewDir | Duplicate | PasteSymlink | PasteRelativeSymlink | PasteHardlink
+            | Chmod | Compare | Checksum | OpenTrash | CopyPath | CopyCwd | TagMenu | GitMenu | Undo | Redo | Edit
+            | EditDir | OpenWith => "Files",
+            Filter | FuzzyFind | FindPrompt | Flatten | ContentSearch => "Search",
+            NextPanel | PrevPanel | NewPanel | ClosePanel | NewTab | CloseTab | NextTab | PrevTab | FocusSidebar
+            | FocusPanels => "Panels & tabs",
+            PreviewDown | PreviewUp | PreviewFind | PreviewNext | PreviewPrev | TogglePreview => "Preview",
+            ToggleTree | ToggleGrid | CollapseAll | ToggleHidden | ToggleGitignored | ToggleSidebar | ToggleFooter
+            | CycleSort | SortMenu | ReverseSort | ToggleDirSizes | Refresh | ViewFiles | ViewDashboard
+            | ViewDocker | ViewConnections | ViewUsage | ThemePicker => "View",
+            CancelJob | PauseJob | RetryJob | RetryAsRoot => "Jobs",
+            Help | CommandPalette | Shell | Pin | Quit | QuitCd => "General",
+        }
+    }
+}
+
 /// A single key with modifiers, normalised so `G` and `shift+g` are equal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct KeyPress {
@@ -612,6 +652,32 @@ impl Keymap {
         out
     }
 
+    /// All bindings as `(keys, description)` under the help screen's
+    /// headings. Actions keep the order they are declared in.
+    pub fn describe_sections(&self) -> Vec<(&'static str, Vec<(String, String)>)> {
+        let rank = |b: &Binding| match b {
+            Binding::Action(a) => (a.section(), Action::ALL.iter().position(|x| x == a).unwrap_or(0)),
+            Binding::Command(_) => ("Commands", 0),
+            Binding::Plugin { .. } => ("Plugins", 0),
+        };
+        let mut grouped: HashMap<(&'static str, usize, String), Vec<String>> = HashMap::new();
+        for (keys, binding) in &self.bindings {
+            let (section, at) = rank(binding);
+            grouped.entry((section, at, binding.description())).or_default().push(format_sequence(keys));
+        }
+        let mut rows: Vec<_> = grouped.into_iter().collect();
+        rows.sort_by(|(a, _), (b, _)| (a.1, &a.2).cmp(&(b.1, &b.2)));
+        let mut out: Vec<(&'static str, Vec<(String, String)>)> = SECTIONS.iter().map(|s| (*s, Vec::new())).collect();
+        for ((section, _, description), mut keys) in rows {
+            keys.sort_by_key(|k| (k.chars().count(), k.clone()));
+            if let Some((_, list)) = out.iter_mut().find(|(s, _)| *s == section) {
+                list.push((keys.join(", "), description));
+            }
+        }
+        out.retain(|(_, list)| !list.is_empty());
+        out
+    }
+
     /// Keys bound to an action, for hints in the UI.
     pub fn keys_for(&self, action: Action) -> Option<String> {
         let mut keys: Vec<String> = self
@@ -647,6 +713,15 @@ mod tests {
         assert_eq!(key("f5").code, KeyCode::F(5));
         assert_eq!(key("+").code, KeyCode::Char('+'));
         assert!(KeyPress::parse("nope").is_err());
+    }
+
+    #[test]
+    fn help_sections_cover_every_binding() {
+        let map = Keymap::with_defaults();
+        let rows: usize = map.describe_sections().iter().map(|(_, list)| list.len()).sum();
+        assert_eq!(rows, map.describe().len());
+        assert!(Action::ALL.iter().all(|a| SECTIONS.contains(&a.section())));
+        assert_eq!(map.describe_sections()[0].0, "Navigate");
     }
 
     #[test]

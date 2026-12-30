@@ -6,7 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::{block, fit};
+use super::{block, fit, highlight, key_hints, list_row, scrollbar};
 use crate::app::App;
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -59,7 +59,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
             };
             let mut style = Style::default().fg(if c.is_running() { theme.fg } else { theme.muted });
             if i == app.docker.cursor {
-                style = style.bg(theme.cursor_bg).add_modifier(Modifier::BOLD);
+                style = style.add_modifier(Modifier::BOLD);
             }
             lines.push(Line::from(vec![
                 Span::styled(" ● ", style.fg(dot_color)),
@@ -71,8 +71,22 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 Span::styled(fit(&c.ports, ports_w), style),
             ]));
         }
+        let rows = Rect { y: inner.y + 1, height: inner.height.saturating_sub(1), ..inner };
         frame.render_widget(Paragraph::new(lines), inner);
+        if let Some(row) = list_row(rows, app.docker.cursor, offset) {
+            highlight(frame, row, theme.cursor_bg);
+        }
+        scrollbar(frame, &theme, list.right() - 1, rows, app.docker.containers.len(), offset);
     }
-    let keys = " enter browse files · e shell · L logs · s start · S stop · r restart · p pause · x remove · 1 files";
-    frame.render_widget(Paragraph::new(Line::styled(keys, Style::default().fg(theme.muted))), hint);
+    let hints = [
+        ("enter", "browse files"),
+        ("e", "shell"),
+        ("L", "logs"),
+        ("s", "start"),
+        ("S", "stop"),
+        ("r", "restart"),
+        ("p", "pause"),
+        ("x", "remove"),
+    ];
+    frame.render_widget(Paragraph::new(Line::from(key_hints(&theme, &hints, hint.width as usize))), hint);
 }
