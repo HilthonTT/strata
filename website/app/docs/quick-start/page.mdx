@@ -1,4 +1,7 @@
-export const metadata = { title: "Quick start" };
+export const metadata = {
+  title: "Quick start",
+  description: "Open strata, learn the first keys and try the command palette.",
+};
 
 # Quick start
 
@@ -9,7 +12,7 @@ strata
 strata ~/projects ~/Downloads
 ```
 
-<Media src="main.png" alt="The strata files view" caption="Sidebar, two file panels, the preview, and processes, metadata and clipboard in the footer." />
+<Media src="main.png" alt="The strata files view" caption="From left to right: the sidebar, two panels and the preview. Below them: running jobs, details of the item under the cursor, and the clipboard." />
 
 ## The first keys to learn
 
@@ -31,7 +34,7 @@ The default preset is vim-style. Prefer `ctrl+c` / `ctrl+v`? See [key bindings](
 | <Kbd>T</Kbd> / <Kbd>:</Kbd> / <Kbd>?</Kbd> | Themes / command palette / every key |
 | <Kbd>q</Kbd> / <Kbd>Q</Kbd> | Quit / quit and `cd` your shell there |
 
-When you press the first key of a sequence such as <Kbd>g</Kbd>, a small popup shows what can follow.
+When you press the first key of a sequence such as <Kbd>g</Kbd>, a small popup shows what can follow. The bottom bar always lists the keys most useful right now: they change when you mark something or switch views.
 
 ## The command palette
 
@@ -43,4 +46,12 @@ When you press the first key of a sequence such as <Kbd>g</Kbd>, a small popup s
 :connect homelab        :sh cargo build         :undo
 ```
 
-Run `:help` or press <Kbd>?</Kbd> for the full list.
+Run `:help` or press <Kbd>?</Kbd> for every key, grouped by what it does.
+
+<Media src="help.png" alt="The help popup with keys grouped by topic" />
+
+## Where to go next
+
+- [File operations](/docs/file-operations/): name clashes, bulk renames, undo and more.
+- [Panels & tabs](/docs/panels-and-tabs/): the tree view, the thumbnail grid and saved layouts.
+- [Configuration](/docs/configuration/): themes, key presets and every other setting.

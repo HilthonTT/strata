@@ -1,4 +1,7 @@
-export const metadata = { title: "Installation" };
+export const metadata = {
+  title: "Installation",
+  description: "Install strata with Cargo, from source or from a prebuilt binary, and the optional tools it can use.",
+};
 
 # Installation
 
@@ -26,13 +29,9 @@ Run `make help` to see the other tasks (`make check` runs everything CI runs).
 
 `make install` puts the man page in `~/.local/share/man/man1/`. Otherwise strata prints it: `strata --man > ~/.local/share/man/man1/strata.1`, then `man strata`. It lists every option, key, palette command, file and environment variable.
 
-## Prebuilt binaries
+## Not available yet
 
-Every tagged release has binaries for Linux (x86_64 and ARM64), macOS (Apple Silicon and Intel) and Windows on the [releases page](https://github.com/HilthonTT/strata/releases), with SHA-256 checksums.
-
-## Package managers (coming soon)
-
-These arrive with the first tagged release; they are not published yet.
+There is no tagged release so far, so for now strata is built from source. The first release will come with binaries for Linux (x86_64 and ARM64), macOS (Apple Silicon and Intel) and Windows on the [releases page](https://github.com/HilthonTT/strata/releases), with SHA-256 checksums, and these packages:
 
 | Source | Command |
 | --- | --- |

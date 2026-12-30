@@ -1,4 +1,7 @@
-export const metadata = { title: "Configuration" };
+export const metadata = {
+  title: "Configuration",
+  description: "Every setting in config.toml, with its default.",
+};
 
 # Configuration
 
@@ -32,7 +35,7 @@ syntax_highlight = true
 git_status = true
 dir_sizes = false            # measure folders and show their sizes (toggle with `d c`)
 extra_columns = 0            # 0 = names only, 1 = + size, 2 = + date, 3 = + permissions
-preview_border = false
+preview_border = true        # false leaves out the frame around the preview
 line_numbers = false
 sidebar = true
 footer = true
@@ -66,8 +69,8 @@ bandwidth_limit = ""          # cap each copy job, e.g. "10M" or "512K" (per sec
 clipboard = ""               # program fed copied text, e.g. "wl-copy"; empty = detect, then OSC 52; "osc52" = terminal only
 check_updates = false        # look for a newer release on GitHub (needs curl), at most once a day
 remote_control = true        # let `strata --remote` drive this instance through a private socket (Unix)
-md5_checksum = false         # MD5 of the hovered file in the metadata box
-sha256_checksum = false      # SHA-256 of the hovered file in the metadata box
+md5_checksum = false         # MD5 of the hovered file in the details pane
+sha256_checksum = false      # SHA-256 of the hovered file in the details pane
 markdown_preview = true      # render Markdown in the preview
 hex_preview = true           # hex dump of binary files
 data_preview = true          # CSV tables, JSON/YAML/TOML outlines, SQLite tables

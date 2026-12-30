@@ -1,4 +1,7 @@
-export const metadata = { title: "Git" };
+export const metadata = {
+  title: "Git",
+  description: "Git markers, the git menu and the git plugin.",
+};
 
 # Git
 
@@ -19,6 +22,8 @@ Ignored files are dimmed. A directory shows the most important marker of anythin
 
 Press <Kbd>;</Kbd> for the git menu. It works on the marked items, or the hovered one:
 
+<Media src="git.png" alt="The git menu over the files view" />
+
 | Action | What it does |
 | --- | --- |
 | **diff** | Staged and unstaged changes against the last commit, with untracked files shown as added |
@@ -33,6 +38,6 @@ The same actions are commands: `:git diff`, `:git stage`, `:git unstage`, `:git 
 
 ## The git plugin
 
-The `git` plugin adds the current branch and the number of changes to the top bar, and a **Git** panel with `git status` — toggle it with <Kbd>g s</Kbd>.
+The `git` plugin adds the current branch and the number of changes to the top bar, and a **Git** panel with `git status` — toggle it with <Kbd>g S</Kbd>.
 
 Status is refreshed in the background every few seconds and after every file operation. Turn it off with `git_status = false`.

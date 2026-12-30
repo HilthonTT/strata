@@ -1,4 +1,7 @@
-export const metadata = { title: "Panels & tabs" };
+export const metadata = {
+  title: "Panels & tabs",
+  description: "Panels, tabs, the tree view, the thumbnail grid, layouts, the sidebar and the mouse.",
+};
 
 # Panels & tabs
 
@@ -35,6 +38,8 @@ Press <Kbd>z t</Kbd> (<Kbd>alt+t</Kbd> with the classic preset), or run `:tree`,
 New files, new folders and pastes go inside the hovered folder when it is expanded, and next to the hovered item otherwise. Marks, file operations, git markers and folder sizes work across the whole tree. The filter matches paths relative to the panel's folder and lists matches flat. Expanded folders are watched for changes too, and the tree works on remote connections, where each folder loads in the background.
 
 ## Thumbnail grid
+
+<Media src="grid.png" alt="A folder of pictures shown as a grid of thumbnails" />
 
 Folders where most files are images or videos (three or more, folders not counted) open as a grid of thumbnails. Press <Kbd>z g</Kbd> (<Kbd>alt+v</Kbd> with the classic preset), or run `:grid`, to switch any folder between the grid and the list:
 

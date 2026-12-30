@@ -1,8 +1,13 @@
-export const metadata = { title: "Introduction" };
+export const metadata = {
+  title: "Introduction",
+  description: "What strata is, what it can do and how it is built.",
+};
 
 # Introduction
 
-strata is a terminal file explorer written in Rust. It aims to be the only file manager you need in a terminal: fast, keyboard-driven, good-looking, and extensible with Lua.
+strata is a terminal file explorer written in Rust. You drive it with the keyboard (or the mouse), it keeps long jobs in the background, and you can extend it in Lua.
+
+New here? [Install strata](/docs/installation/), then take five minutes for the [quick start](/docs/quick-start/).
 
 <Media src="overview.gif" alt="strata in action" caption="Browsing a project: previews, git markers, filtering and the dashboard." />
 
@@ -32,5 +37,3 @@ strata is a Cargo workspace with one crate per concern, so each part stays small
 | `strata-config` | `config.toml`, keymaps and themes |
 | `strata-plugin` | The Lua plugin host |
 | `strata` | The terminal UI, built on [ratatui](https://ratatui.rs) |
-
-Ready? Head to [installation](/docs/installation/).

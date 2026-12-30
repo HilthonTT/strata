@@ -1,8 +1,11 @@
-export const metadata = { title: "Preview & metadata" };
+export const metadata = {
+  title: "Preview & metadata",
+  description: "What strata can preview, how to scroll and search it, and the details pane.",
+};
 
 # Preview & metadata
 
-The preview on the right follows the cursor. Toggle it with <Kbd>w</Kbd>.
+The preview on the right follows the cursor. Toggle it with <Kbd>w</Kbd> (<Kbd>f</Kbd> in the classic preset).
 
 ## Scrolling and searching
 
@@ -14,6 +17,8 @@ The preview on the right follows the cursor. Toggle it with <Kbd>w</Kbd>.
 | <Kbd>alt+n</Kbd> / <Kbd>alt+N</Kbd> | Next / previous match |
 
 Matching lines are highlighted, and the bottom corner shows which lines you are looking at. The preview holds up to 5,000 lines of a file (the first 1 MB); syntax colours cover the first 2,000.
+
+## What it can show
 
 | Item | Preview |
 | --- | --- |
@@ -35,6 +40,8 @@ Images use the best protocol your terminal supports — kitty, sixel or iTerm2 �
 
 Text is wrapped to the preview's width, and the hex dump shows 16, 8 or 4 bytes per row depending on the room. Documents are read without any external program.
 
+## Tools for PDFs and media
+
 PDF and media previews use tools you may already have; each is optional, and the preview says what is missing:
 
 | For | Install | Used for |
@@ -45,27 +52,23 @@ PDF and media previews use tools you may already have; each is optional, and the
 
 These previews work on local files. Each tool gets 8 seconds before the preview gives up.
 
-To turn the richer previews off:
+## Settings
 
 ```toml
 [general]
+preview = true            # false starts with the preview hidden
+preview_border = true     # false leaves out the frame, superfile-style
+image_preview = true      # false never draws images
+syntax_highlight = true
+line_numbers = false
 markdown_preview = true   # false shows the highlighted Markdown source
 hex_preview = true        # false shows only the size of binary files
 data_preview = true       # false shows CSV, JSON, YAML and TOML as source, SQLite as hex
 media_preview = true      # false skips PDF, video and audio tools
 ```
 
-```toml
-[general]
-preview = true
-image_preview = true
-syntax_highlight = true
-preview_border = false   # superfile-style borderless preview
-line_numbers = false
-```
+## Details
 
-## Metadata
-
-The **Metadata** box in the footer shows the hovered item's name, type, size, modification date, permissions and path. For executables it also shows the architecture — for example `ELF 64-bit x86-64`, `PE32+ ARM64` or `Mach-O 64-bit arm64`.
+The **Details** pane in the footer shows the hovered item's name, type, size, modification date, permissions and path. For executables it also shows the architecture — for example `ELF 64-bit x86-64`, `PE32+ ARM64` or `Mach-O 64-bit arm64`.
 
 Turn on `md5_checksum = true` or `sha256_checksum = true` to see each file's MD5 or SHA-256 as well (<Kbd>#</Kbd> shows them on demand, see [checksums](/docs/file-operations/#checksums)). It is computed in the background and stops as soon as you move on, so large files never slow you down.
