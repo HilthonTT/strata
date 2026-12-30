@@ -144,6 +144,11 @@ pub fn unmount_command(drive: &Drive, eject: bool) -> Vec<String> {
         let target = drive.mount.as_ref().map(|m| m.to_string_lossy().into_owned()).unwrap_or(drive.device.clone());
         return vec!["diskutil".into(), if eject { "eject" } else { "unmount" }.into(), target];
     }
+    if drive.mount.is_none() {
+        // Unmounting what is not mounted fails; only the power is left.
+        let line = format!("udisksctl power-off --block-device {}", quote(&drive.disk));
+        return vec!["sh".into(), "-c".into(), line];
+    }
     let unmount = format!("udisksctl unmount --block-device {}", quote(&drive.device));
     if !eject {
         return vec!["sh".into(), "-c".into(), unmount];
@@ -205,5 +210,14 @@ mod tests {
             "udisksctl unmount --block-device '/dev/sdb1' && udisksctl power-off --block-device '/dev/sdb'"
         );
         assert_eq!(mount_command(&drives[1]), ["udisksctl", "mount", "--block-device", "/dev/sdb2"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ejecting_an_unmounted_drive_skips_the_unmount() {
+        let drives = parse_lsblk(LSBLK.as_bytes()).unwrap();
+        assert_eq!(drives[1].mount, None);
+        let cmd = unmount_command(&drives[1], false);
+        assert_eq!(cmd[2], "udisksctl power-off --block-device '/dev/sdb'");
     }
 }

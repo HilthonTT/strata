@@ -1,8 +1,10 @@
 //! Disk usage of a directory's children, computed in parallel, either one
 //! level deep ([`scan`]) or as a whole tree to browse ([`scan_tree`]).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 
 #[derive(Debug, Clone)]
 pub struct UsageItem {
@@ -25,6 +27,7 @@ pub struct UsageReport {
 /// Sizes every direct child of `root`, recursing into directories without
 /// crossing filesystem boundaries. Returns `None` if cancelled.
 pub fn scan(root: &Path, cancel: &AtomicBool) -> Option<UsageReport> {
+    let (device, links) = (device_of(root), &Links::default());
     let children: Vec<PathBuf> = std::fs::read_dir(root).ok()?.filter_map(|e| e.ok().map(|e| e.path())).collect();
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
     let chunk = children.len().div_ceil(threads).max(1);
@@ -32,7 +35,9 @@ pub fn scan(root: &Path, cancel: &AtomicBool) -> Option<UsageReport> {
     let mut items: Vec<UsageItem> = std::thread::scope(|s| {
         let handles: Vec<_> = children
             .chunks(chunk)
-            .map(|paths| s.spawn(move || paths.iter().filter_map(|p| measure(p, cancel)).collect::<Vec<_>>()))
+            .map(|paths| {
+                s.spawn(move || paths.iter().filter_map(|p| measure(p, device, links, cancel)).collect::<Vec<_>>())
+            })
             .collect();
         handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
@@ -112,7 +117,7 @@ impl UsageNode {
 /// measured in parallel. `counted` goes up by one per file and folder seen,
 /// for progress. Returns `None` if cancelled or `root` cannot be read.
 pub fn scan_tree(root: &Path, cancel: &AtomicBool, counted: &AtomicU64) -> Option<UsageTree> {
-    let device = device_of(root);
+    let (device, links) = (device_of(root), &Links::default());
     let children: Vec<PathBuf> = std::fs::read_dir(root).ok()?.filter_map(|e| e.ok().map(|e| e.path())).collect();
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
     let chunk = children.len().div_ceil(threads).max(1);
@@ -120,7 +125,9 @@ pub fn scan_tree(root: &Path, cancel: &AtomicBool, counted: &AtomicU64) -> Optio
         let handles: Vec<_> = children
             .chunks(chunk)
             .map(|paths| {
-                s.spawn(move || paths.iter().filter_map(|p| build(p, device, cancel, counted)).collect::<Vec<_>>())
+                s.spawn(move || {
+                    paths.iter().filter_map(|p| build(p, device, links, cancel, counted)).collect::<Vec<_>>()
+                })
             })
             .collect();
         handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
@@ -132,7 +139,13 @@ pub fn scan_tree(root: &Path, cancel: &AtomicBool, counted: &AtomicU64) -> Optio
     Some(UsageTree { root: root.to_path_buf(), node: folder(name, children) })
 }
 
-fn build(path: &Path, device: Option<u64>, cancel: &AtomicBool, counted: &AtomicU64) -> Option<UsageNode> {
+fn build(
+    path: &Path,
+    device: Option<u64>,
+    links: &Links,
+    cancel: &AtomicBool,
+    counted: &AtomicU64,
+) -> Option<UsageNode> {
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
@@ -141,7 +154,7 @@ fn build(path: &Path, device: Option<u64>, cancel: &AtomicBool, counted: &Atomic
     let name = path.file_name()?.to_string_lossy().into_owned();
     if !meta.is_dir() {
         // Links count as nothing, like in `measure`.
-        let size = if meta.is_file() { meta.len() } else { 0 };
+        let size = if meta.is_file() { links.size(&meta) } else { 0 };
         return Some(UsageNode { name, size, files: meta.is_file() as u64, is_dir: false, children: Vec::new() });
     }
     let mut children = Vec::new();
@@ -149,7 +162,7 @@ fn build(path: &Path, device: Option<u64>, cancel: &AtomicBool, counted: &Atomic
     if device.is_none() || device_of(path) == device {
         if let Ok(rd) = std::fs::read_dir(path) {
             for entry in rd.filter_map(Result::ok) {
-                children.extend(build(&entry.path(), device, cancel, counted));
+                children.extend(build(&entry.path(), device, links, cancel, counted));
             }
         }
     }
@@ -173,25 +186,49 @@ fn folder(name: String, mut children: Vec<UsageNode>) -> UsageNode {
 /// Total size of the files below `dir`, without crossing filesystem
 /// boundaries or following links. Returns `None` if cancelled.
 pub fn dir_size(dir: &Path, cancel: &AtomicBool) -> Option<u64> {
-    measure(dir, cancel).map(|i| i.size)
+    measure(dir, device_of(dir), &Links::default(), cancel).map(|i| i.size)
 }
 
-fn measure(path: &Path, cancel: &AtomicBool) -> Option<UsageItem> {
+/// Files with several hard links seen so far; like `du`, each counts once.
+#[derive(Default)]
+#[cfg_attr(not(unix), allow(dead_code))]
+struct Links(Mutex<HashSet<(u64, u64)>>);
+
+impl Links {
+    /// The file's size, or 0 when another link to it was counted already.
+    #[cfg(unix)]
+    fn size(&self, meta: &std::fs::Metadata) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        let new = meta.nlink() < 2 || self.0.lock().is_ok_and(|mut seen| seen.insert((meta.dev(), meta.ino())));
+        if new {
+            meta.len()
+        } else {
+            0
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn size(&self, meta: &std::fs::Metadata) -> u64 {
+        meta.len()
+    }
+}
+
+fn measure(path: &Path, device: Option<u64>, links: &Links, cancel: &AtomicBool) -> Option<UsageItem> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     let name = path.file_name()?.to_string_lossy().into_owned();
     if !meta.is_dir() {
         // Links and special files count as nothing, as they do below a folder.
-        let (size, files) = if meta.is_file() { (meta.len(), 1) } else { (0, 0) };
+        let (size, files) = if meta.is_file() { (links.size(&meta), 1) } else { (0, 0) };
         return Some(UsageItem { name, path: path.to_path_buf(), size, is_dir: false, files });
     }
     let (mut size, mut files) = (0, 0);
-    for entry in walkdir(path) {
+    for entry in walkdir(path, device) {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
         if let Ok(m) = entry.metadata() {
             if m.is_file() {
-                size += m.len();
+                size += links.size(&m);
                 files += 1;
             }
         }
@@ -199,10 +236,9 @@ fn measure(path: &Path, cancel: &AtomicBool) -> Option<UsageItem> {
     Some(UsageItem { name, path: path.to_path_buf(), size, is_dir: true, files })
 }
 
-/// Minimal recursive walker that stays on one filesystem and never follows links.
-fn walkdir(root: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
-    let device = device_of(root);
-    let mut stack = vec![root.to_path_buf()];
+/// Minimal recursive walker that stays on `device` and never follows links.
+fn walkdir(root: &Path, device: Option<u64>) -> impl Iterator<Item = std::fs::DirEntry> {
+    let mut stack = if device_of(root) == device { vec![root.to_path_buf()] } else { Vec::new() };
     let mut pending: Vec<std::fs::DirEntry> = Vec::new();
     std::iter::from_fn(move || loop {
         if let Some(e) = pending.pop() {
@@ -279,5 +315,38 @@ mod tests {
         assert_eq!(root.children[0].name, "small", "resorted after the rescan");
 
         assert!(scan_tree(dir.path(), &AtomicBool::new(true), &counted).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hard_links_count_once() {
+        let dir = tempfile::tempdir().unwrap();
+        for sub in ["a", "b"] {
+            std::fs::create_dir(dir.path().join(sub)).unwrap();
+        }
+        std::fs::write(dir.path().join("a/one"), vec![0u8; 1000]).unwrap();
+        std::fs::hard_link(dir.path().join("a/one"), dir.path().join("a/two")).unwrap();
+        std::fs::hard_link(dir.path().join("a/one"), dir.path().join("b/three")).unwrap();
+        let go = AtomicBool::new(false);
+        assert_eq!(dir_size(&dir.path().join("a"), &go), Some(1000));
+        let report = scan(dir.path(), &go).unwrap();
+        assert_eq!((report.total, report.files), (1000, 3));
+        let tree = scan_tree(dir.path(), &go, &AtomicU64::new(0)).unwrap();
+        assert_eq!((tree.node.size, tree.node.files), (1000, 3));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mounts_below_the_root_are_not_entered() {
+        // /dev/shm is usually its own filesystem inside /dev.
+        let (dev, shm) = (Path::new("/dev"), Path::new("/dev/shm"));
+        let Ok(dir) = tempfile::tempdir_in(shm) else { return };
+        if device_of(dev) == device_of(shm) {
+            return;
+        }
+        std::fs::write(dir.path().join("f"), vec![0u8; 1000]).unwrap();
+        let report = scan(dev, &AtomicBool::new(false)).unwrap();
+        let item = report.items.iter().find(|i| i.name == "shm").unwrap();
+        assert_eq!((item.size, item.files, item.is_dir), (0, 0, true));
     }
 }

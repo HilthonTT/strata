@@ -280,16 +280,20 @@ impl PluginHost {
         let timed_out = move || start.elapsed() > limit;
         let message = format!("timed out after {} ms", limit.as_millis());
         let hook_message = message.clone();
+        // The global hook also covers coroutines; `set_hook` does not.
         let hooked = self
             .lua
-            .set_hook(HookTriggers::new().on_calls().every_nth_instruction(1000), move |_, _| match timed_out() {
-                true => Err(mlua::Error::runtime(&hook_message)),
-                false => Ok(VmState::Continue),
+            .set_global_hook(HookTriggers::new().on_calls().every_nth_instruction(1000), move |_, _| {
+                match timed_out() {
+                    true => Err(mlua::Error::runtime(&hook_message)),
+                    false => Ok(VmState::Continue),
+                }
             })
             .is_ok();
         let result = f();
         if hooked {
             self.lua.remove_hook();
+            self.lua.remove_global_hook();
         }
         match result {
             Ok(_) if timed_out() => Err(anyhow!(message)),
@@ -322,7 +326,9 @@ fn refusal(values: MultiValue) -> Option<Option<String>> {
 fn lines_from(value: Value) -> Vec<String> {
     match value {
         Value::String(s) => s.to_string_lossy().lines().map(str::to_string).collect(),
-        Value::Table(t) => t.sequence_values::<String>().filter_map(Result::ok).collect(),
+        Value::Table(t) => {
+            t.sequence_values::<mlua::LuaString>().filter_map(|s| s.ok().map(|s| s.to_string_lossy())).collect()
+        }
         _ => Vec::new(),
     }
 }
@@ -598,5 +604,75 @@ mod tests {
         let lines = h.preview("/a.md", "md", 10, 10).unwrap().unwrap();
         assert_eq!(lines, vec!["preview of /a.md"]);
         assert!(h.preview("/a.rs", "rs", 10, 10).is_none());
+    }
+
+    #[test]
+    fn slow_coroutines_are_stopped_too() {
+        let mut h = host();
+        // Bounded, so a missing limit fails the test instead of hanging it.
+        let src = r#"
+            strata.on("before_move", function()
+              coroutine.wrap(function()
+                local started = os.clock()
+                while os.clock() - started < 3 do end
+                strata.notify("ran to the end")
+              end)()
+            end)
+        "#;
+        h.load("slow", src, false, None).unwrap();
+        let (_, errors) = h.veto("before_move", &Context::default(), paths(&["/a"]));
+        assert!(errors[0].contains("timed out"), "{errors:?}");
+        assert_eq!(h.drain(), vec![], "stopped before it finished");
+        h.load("fine", r#"strata.command("x", function() strata.refresh() end)"#, false, None).unwrap();
+        h.run_command("x", "", Context::default()).unwrap();
+        assert_eq!(h.drain(), vec![Request::Refresh]);
+    }
+
+    #[test]
+    fn lines_that_are_not_utf8_are_kept() {
+        let mut h = host();
+        let src = r#"strata.panel({ name = "p", render = function() return { "a", "caf\xe9", 3 } end })"#;
+        h.load("latin", src, false, None).unwrap();
+        let lines = h.render_panel("p", &Context::default(), 10, 5).unwrap();
+        assert_eq!(lines, ["a", "caf\u{fffd}", "3"]);
+    }
+
+    fn official(name: &str) -> &'static str {
+        OFFICIAL_PLUGINS.iter().find(|(n, _)| *n == name).unwrap().1
+    }
+
+    #[test]
+    fn zoxide_queries_are_quoted() {
+        let mut h = host();
+        let stub = r#"
+            strata.platform = "linux"
+            strata.which = function() return true end
+            strata.shell = function(cmd) strata.notify(cmd) return "/found\n", 0, "" end
+        "#;
+        h.load("stub", stub, false, None).unwrap();
+        h.load("zoxide", official("zoxide"), true, None).unwrap();
+        let key = h.keys().into_iter().find(|k| k.keys == "z").unwrap();
+        h.call(key.callback, Context::default()).unwrap();
+        let Some(Request::Input { callback, .. }) = h.drain().pop() else { panic!("no prompt") };
+        h.call(callback, (Some("don't stop"), Context::default())).unwrap();
+        let cmd = r"zoxide query -- 'don'\''t' 'stop'";
+        assert_eq!(
+            h.drain(),
+            vec![Request::Notify { message: cmd.into(), level: crate::Level::Info }, Request::Cd("/found".into())]
+        );
+    }
+
+    #[test]
+    fn git_shows_the_branch_before_the_first_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let out =
+            std::process::Command::new("git").args(["init", "-q", "-b", "trunk"]).arg(dir.path()).output().unwrap();
+        assert!(out.status.success());
+        std::fs::write(dir.path().join("new.txt"), "x").unwrap();
+        let mut h = host();
+        h.load("git", official("git"), true, None).unwrap();
+        let cwd = dir.path().to_string_lossy().into_owned();
+        let ctx = Context { cwd, scheme: "local".into(), ..Default::default() };
+        assert_eq!(h.render_panel("git", &ctx, 40, 10).unwrap(), ["branch: trunk", "", "?? new.txt"]);
     }
 }

@@ -100,33 +100,47 @@ impl Shell {
         match self {
             Shell::Bash | Shell::Zsh => {
                 r#"strata() {
-  local tmp dir
+  # Subcommands do not take --cwd-file.
+  if [ "${1-}" = plugin ]; then
+    command strata "$@"
+    return
+  fi
+  local tmp dir code
   tmp="$(mktemp -t strata-cwd.XXXXXX)" || return
   command strata --cwd-file="$tmp" "$@"
+  code=$?
   dir="$(cat -- "$tmp" 2>/dev/null)"
   rm -f -- "$tmp"
   if [ -n "$dir" ] && [ "$dir" != "$PWD" ]; then
     cd -- "$dir" || return
   fi
+  return "$code"
 }
 "#
             }
             Shell::Fish => {
                 r#"function strata
+    if test "$argv[1]" = plugin
+        command strata $argv
+        return $status
+    end
     set -l tmp (mktemp -t strata-cwd.XXXXXX); or return
     command strata --cwd-file=$tmp $argv
+    set -l code $status
     set -l dir (cat -- $tmp 2>/dev/null)
     rm -f -- $tmp
     if test -n "$dir"; and test "$dir" != "$PWD"
-        cd -- $dir
+        cd -- $dir; or return
     end
+    return $code
 end
 "#
             }
             Shell::Powershell => {
                 r#"function strata {
-    $tmp = [System.IO.Path]::GetTempFileName()
     $exe = (Get-Command strata -CommandType Application | Select-Object -First 1).Source
+    if ($args.Count -gt 0 -and $args[0] -eq 'plugin') { & $exe @args; return }
+    $tmp = [System.IO.Path]::GetTempFileName()
     & $exe --cwd-file $tmp @args
     $dir = Get-Content -LiteralPath $tmp -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue
@@ -136,6 +150,11 @@ end
             }
         }
     }
+}
+
+/// One path per line.
+fn path_lines(paths: &[PathBuf]) -> Vec<u8> {
+    paths.iter().flat_map(|p| [p.as_os_str().as_encoded_bytes(), b"\n"].concat()).collect()
 }
 
 fn main() -> Result<()> {
@@ -207,11 +226,53 @@ fn main() -> Result<()> {
         eprintln!("strata: {e:#}");
     }
     if let Some(file) = cli.chooser_file.filter(|_| !chosen.is_empty()) {
-        let text: String = chosen.iter().map(|p| format!("{}\n", p.display())).collect();
-        std::fs::write(&file, text).with_context(|| format!("writing {}", file.display()))?;
+        std::fs::write(&file, path_lines(&chosen)).with_context(|| format!("writing {}", file.display()))?;
     }
     if let (Some(file), Some(dir)) = (cli.cwd_file, last_dir) {
-        std::fs::write(file, dir.to_string_lossy().as_bytes())?;
+        std::fs::write(file, dir.as_os_str().as_encoded_bytes())?;
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chosen_paths_keep_their_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let odd = PathBuf::from(std::ffi::OsStr::from_bytes(b"/caf\xe9"));
+        assert_eq!(path_lines(&[odd, "/b".into()]), b"/caf\xe9\n/b\n");
+    }
+
+    /// Runs line in bash after the --shell-init function, with a strata
+    /// that records its arguments and exits with 3.
+    fn wrapped(line: &str) -> Option<(Vec<String>, Option<i32>)> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (stub, log) = (dir.path().join("strata"), dir.path().join("args"));
+        std::fs::write(&stub, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexit 3\n", log.display())).unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", dir.path().display(), std::env::var("PATH").unwrap_or_default());
+        let out = std::process::Command::new("bash")
+            .args(["--norc", "-c", &format!("{}\n{line}", Shell::Bash.init_script())])
+            .env("PATH", path)
+            .env("TMPDIR", dir.path())
+            .output()
+            .ok()?;
+        let args = std::fs::read_to_string(log).unwrap();
+        Some((args.lines().map(str::to_string).collect(), out.status.code()))
+    }
+
+    #[test]
+    fn the_shell_function_passes_on_subcommands_and_exit_codes() {
+        // Without bash there is nothing to check.
+        let Some((args, code)) = wrapped("strata plugin list") else { return };
+        let cli = Cli::try_parse_from(std::iter::once("strata".to_string()).chain(args.clone())).unwrap();
+        assert!(cli.command.is_some(), "{args:?} opens folders");
+        assert_eq!(code, Some(3));
+        let (args, code) = wrapped("strata --remote refresh").unwrap();
+        assert!(args[0].starts_with("--cwd-file="), "{args:?}");
+        assert_eq!((&args[1..], code), (&["--remote".to_string(), "refresh".to_string()][..], Some(3)));
+    }
 }

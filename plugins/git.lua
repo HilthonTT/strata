@@ -1,5 +1,5 @@
 -- git — branch and change count in the status line, and a "Git" panel
--- listing `git status`. Toggle the panel with `g s`.
+-- listing `git status`. Toggle the panel with `g S`.
 --
 -- Options ([plugins.options.git]):
 --   panel = true   -- show the panel at startup
@@ -14,6 +14,10 @@ local function refresh(cwd)
   end
   cache.cwd, cache.at, cache.branch, cache.lines = cwd, os.time(), nil, {}
   local branch, code = strata.shell("git rev-parse --abbrev-ref HEAD", cwd)
+  if code ~= 0 then
+    -- Before the first commit there is no HEAD to resolve.
+    branch, code = strata.shell("git symbolic-ref --short -q HEAD", cwd)
+  end
   if code ~= 0 or not branch then
     return
   end
@@ -66,7 +70,7 @@ function M.setup(opts)
     end,
   })
 
-  strata.map("g s", function()
+  strata.map("g S", function()
     strata.toggle_panel("git")
   end, "Toggle the git panel")
 

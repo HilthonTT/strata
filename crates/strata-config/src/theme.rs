@@ -112,8 +112,8 @@ fn hex(s: &str) -> Color {
 pub fn parse_color(s: &str) -> Result<Color> {
     let s = s.trim();
     if let Some(h) = s.strip_prefix('#') {
-        // Hex digits are ASCII; anything else would be sliced mid-character.
-        if !h.is_ascii() {
+        // Also keeps the slices below on character boundaries.
+        if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
             bail!("invalid colour '{s}'");
         }
         let expand = |c: &str| u8::from_str_radix(c, 16);
@@ -711,12 +711,22 @@ impl ThemeRegistry {
         };
         let mut files: Vec<_> = read.filter_map(|e| e.ok().map(|e| e.path())).collect();
         files.sort();
-        for path in files.into_iter().filter(|p| p.extension().is_some_and(|e| e == "toml")) {
-            if let Err(e) = reg.load_file(&path) {
-                errors.push(format!("theme {}: {e:#}", path.display()));
+        files.retain(|p| p.extension().is_some_and(|e| e == "toml"));
+        // A theme may inherit from one in a later file: retry while that helps.
+        loop {
+            let tried = files.len();
+            errors.clear();
+            files.retain(|path| match reg.load_file(path) {
+                Ok(()) => false,
+                Err(e) => {
+                    errors.push(format!("theme {}: {e:#}", path.display()));
+                    true
+                }
+            });
+            if files.is_empty() || files.len() == tried {
+                return (reg, errors);
             }
         }
-        (reg, errors)
     }
 
     fn load_file(&mut self, path: &Path) -> Result<()> {
@@ -812,5 +822,22 @@ mod tests {
         assert_eq!(mine.border_focus, Color::Rgb(255, 136, 0));
         assert_eq!(mine.palette.bg, reg.get("nord").unwrap().palette.bg);
         assert_eq!(errors.len(), 1);
+    }
+
+    #[test]
+    fn signs_are_not_hex_digits() {
+        assert!(parse_color("#+1+2+3").is_err());
+    }
+
+    #[test]
+    fn themes_inherit_from_files_loaded_later() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.toml"), "inherits = \"b\"").unwrap();
+        std::fs::write(dir.path().join("b.toml"), "accent = \"#ff8800\"").unwrap();
+        std::fs::write(dir.path().join("c.toml"), "inherits = \"missing\"").unwrap();
+        let (reg, errors) = ThemeRegistry::load(dir.path());
+        assert_eq!(reg.get("a").unwrap().palette.accent, Color::Rgb(255, 136, 0));
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("unknown base theme 'missing'"), "{errors:?}");
     }
 }

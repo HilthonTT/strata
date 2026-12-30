@@ -93,7 +93,7 @@ fn report(outcomes: &[Outcome], none: &str) -> i32 {
             Outcome::Unchanged(pkg) => println!("{}: up to date ({})", pkg.name, pkg.short_rev()),
             Outcome::Restored(pkg) => println!("{}: installed {}", pkg.name, pkg.short_rev()),
             Outcome::Changed { from, to } => {
-                println!("{}: {} -> {}", to.name, &from[..from.len().min(7)], to.short_rev())
+                println!("{}: {} -> {}", to.name, from.get(..7).unwrap_or(from), to.short_rev())
             }
             Outcome::Failed(name, e) => {
                 eprintln!("{name}: {e:#}");

@@ -28,7 +28,11 @@ function M.setup()
       if not query or query == "" then
         return
       end
-      local out, code = strata.shell("zoxide query -- " .. query)
+      local words = {}
+      for word in query:gmatch("%S+") do
+        table.insert(words, q(word))
+      end
+      local out, code = strata.shell("zoxide query -- " .. table.concat(words, " "))
       if code == 0 and out then
         strata.cd((out:gsub("%s+$", "")))
       else

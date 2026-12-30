@@ -126,7 +126,8 @@ fn from_proc(proc: &Path, target: &Path) -> Holders {
             open.dedup();
             uses.extend(open.into_iter().map(Use::Open));
         }
-        if let Ok(maps) = std::fs::read_to_string(base.join("maps")) {
+        if let Ok(maps) = std::fs::read(base.join("maps")) {
+            let maps = String::from_utf8_lossy(&maps);
             let exe = uses.iter().find_map(|u| matches!(u, Use::Exe(_)).then(|| u.path().to_path_buf()));
             let mut mapped: Vec<PathBuf> =
                 maps.lines().filter_map(mapped_path).filter(|p| within(p, target) && Some(p) != exe.as_ref()).collect();
@@ -139,7 +140,8 @@ fn from_proc(proc: &Path, target: &Path) -> Holders {
             continue;
         }
         if !uses.is_empty() {
-            let command = std::fs::read_to_string(base.join("comm")).unwrap_or_default().trim().to_string();
+            let comm = std::fs::read(base.join("comm")).unwrap_or_default();
+            let command = String::from_utf8_lossy(&comm).trim().to_string();
             holders.found.push(Holder { pid, command, uses });
         }
     }
@@ -173,8 +175,9 @@ fn from_lsof(target: &Path) -> Result<Holders> {
         cmd.arg("--");
     }
     let out = cmd.arg(target).stdin(std::process::Stdio::null()).output().context("cannot run lsof")?;
-    // lsof exits 1 when it finds nothing.
-    if !out.status.success() && !out.stdout.is_empty() {
+    // lsof exits 1 when it finds nothing, and with `+D` also when any file
+    // below the folder is not open.
+    if !out.status.success() && out.stdout.is_empty() && !out.stderr.is_empty() {
         anyhow::bail!("lsof failed: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok(Holders { found: parse_lsof(&String::from_utf8_lossy(&out.stdout), target), unreadable: 0 })
@@ -292,5 +295,21 @@ mod tests {
         let holders = find(dir.path()).unwrap();
         let me = holders.found.iter().find(|h| h.pid == std::process::id()).expect("this test holds the file");
         assert!(me.uses.contains(&Use::Open(path)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn names_that_are_not_utf8_do_not_hide_a_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let (proc, media) = (dir.path().join("proc"), dir.path().join("media"));
+        std::fs::create_dir_all(proc.join("10/fd")).unwrap();
+        // The kernel cuts names at 15 bytes, even inside a character.
+        std::fs::write(proc.join("10/comm"), b"caf\xc3\n").unwrap();
+        let maps = format!("1-2 r-xp 0 08:01 7 {}\n", media.join("lib.so").display());
+        std::fs::write(proc.join("10/maps"), [maps.as_bytes(), b"3-4 r--p 0 08:01 8 /x/caf\xe9\n"].concat()).unwrap();
+        let holders = from_proc(&proc, &media);
+        assert_eq!(holders.found.len(), 1);
+        assert_eq!(holders.found[0].command, "caf\u{fffd}");
+        assert_eq!(holders.found[0].uses, [Use::Mapped(media.join("lib.so"))]);
     }
 }

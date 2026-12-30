@@ -349,12 +349,18 @@ impl Config {
             connections: [&'a Connection; 1],
         }
         let snippet = toml::to_string(&Wrapper { connections: [conn] })?;
-        let mut text = std::fs::read_to_string(path).unwrap_or_default();
+        let mut text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        };
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
         text.push('\n');
         text.push_str(&snippet);
+        // An inline `connections = [...]` cannot be extended this way.
+        Self::parse(&text).with_context(|| format!("adding a [[connections]] table to {}", path.display()))?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -371,10 +377,11 @@ impl Config {
 /// `$STRATA_CONFIG_DIR`, `$XDG_CONFIG_HOME/strata` or `~/.config/strata`
 /// (`%APPDATA%\strata` on Windows).
 pub fn config_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("STRATA_CONFIG_DIR") {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+    if let Some(dir) = var("STRATA_CONFIG_DIR") {
         return PathBuf::from(dir);
     }
-    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME") {
+    if let Some(dir) = var("XDG_CONFIG_HOME") {
         return PathBuf::from(dir).join("strata");
     }
     if cfg!(windows) {
@@ -445,5 +452,33 @@ mod tests {
         let c = Config::load(Some(&path)).unwrap();
         assert_eq!(c.general.theme, "nord");
         assert_eq!(c.connections, vec![conn]);
+    }
+
+    #[test]
+    fn appending_never_breaks_the_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let conn = Connection::from_url("nas", "sftp://me@nas.local/volume1").unwrap();
+        // Not UTF-8, and an inline list a [[connections]] table cannot extend.
+        for text in [&b"# caf\xe9\n[general]\ntheme = \"nord\"\n"[..], b"connections = []\n"] {
+            std::fs::write(&path, text).unwrap();
+            assert!(Config::append_connection(&path, &conn).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), text, "left as it was");
+        }
+    }
+
+    #[test]
+    fn empty_variables_do_not_move_the_config() {
+        // The only test here that touches these variables.
+        let saved = ["STRATA_CONFIG_DIR", "XDG_CONFIG_HOME"].map(|k| (k, std::env::var_os(k)));
+        saved.iter().for_each(|(k, _)| std::env::set_var(k, ""));
+        let dir = config_dir();
+        for (k, v) in saved {
+            match v {
+                Some(v) => std::env::set_var(k, v),
+                None => std::env::remove_var(k),
+            }
+        }
+        assert!(dir.is_absolute(), "{}", dir.display());
     }
 }

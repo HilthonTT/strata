@@ -108,7 +108,7 @@ pub use unsupported::{instances, send, Server};
 mod unix {
     use std::fs::{self, DirBuilder};
     use std::io::{self, BufRead, BufReader, Read, Write};
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -128,12 +128,19 @@ mod unix {
             .filter(|d| !d.is_empty())
             .map(|d| PathBuf::from(d).join("strata"))
             .filter(|d| fits_socket_path(d));
-        let dir = runtime.unwrap_or_else(|| {
-            let user = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).unwrap_or_default();
-            std::env::temp_dir().join(format!("strata-{}", if user.is_empty() { "user" } else { &user }))
-        });
-        ensure_private_dir(&dir)?;
-        Ok(dir)
+        let user = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).unwrap_or_default();
+        let user = if user.is_empty() { "user" } else { &user };
+        first_private_dir(runtime, std::env::temp_dir().join(format!("strata-{user}")))
+    }
+
+    /// `runtime` if it can be used: `su` and `sudo` can leave the variable
+    /// naming a folder that is missing or another user's.
+    pub(super) fn first_private_dir(runtime: Option<PathBuf>, fallback: PathBuf) -> io::Result<PathBuf> {
+        if let Some(dir) = runtime.filter(|d| ensure_private_dir(d).is_ok()) {
+            return Ok(dir);
+        }
+        ensure_private_dir(&fallback)?;
+        Ok(fallback)
     }
 
     /// Socket paths are limited to about 104 bytes (`sun_path`).
@@ -151,7 +158,9 @@ mod unix {
         // An existing folder must not be a symlink or open to others, or
         // another user could plant or read sockets in it.
         let meta = fs::symlink_metadata(dir)?;
-        if !meta.is_dir() || meta.permissions().mode() & 0o077 != 0 {
+        let private = meta.is_dir() && meta.permissions().mode() & 0o077 == 0;
+        // Root can open anyone's folder: compare with the owner of a new file.
+        if !private || tempfile::tempfile_in(dir)?.metadata()?.uid() != meta.uid() {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!("{} must be a folder only you can open (chmod 700)", dir.display()),
@@ -256,19 +265,22 @@ mod unix {
         let mut reader = BufReader::new(reader);
         let mut writer = stream;
         loop {
-            let mut line = String::new();
-            let reply = match (&mut reader).take(MAX_LINE).read_line(&mut line) {
+            // Bytes, so that a character cut at the limit is still "too long".
+            let mut line = Vec::new();
+            let reply = match (&mut reader).take(MAX_LINE).read_until(b'\n', &mut line) {
                 Ok(0) => return,
                 Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => return,
                 Err(e) => Reply::failed(format!("bad request: {e}")),
-                Ok(_) if !line.ends_with('\n') && line.len() as u64 >= MAX_LINE => {
+                Ok(_) if !line.ends_with(b"\n") && line.len() as u64 >= MAX_LINE => {
                     let _ = write_reply(&mut writer, &Reply::failed("request too long"));
                     return;
                 }
-                Ok(_) => match parse_request(&line) {
-                    Ok(request) => handler(request),
-                    Err(e) => Reply::failed(e),
-                },
+                Ok(_) => {
+                    match std::str::from_utf8(&line).map_err(|e| format!("bad request: {e}")).and_then(parse_request) {
+                        Ok(request) => handler(request),
+                        Err(e) => Reply::failed(e),
+                    }
+                }
             };
             if write_reply(&mut writer, &reply).is_err() {
                 return;
@@ -486,5 +498,53 @@ mod tests {
         let fresh = dir.path().join("fresh");
         unix::ensure_private_dir(&fresh).unwrap();
         assert_eq!(std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_end_of_an_overlong_line_is_not_a_request() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ran = Arc::new(AtomicBool::new(false));
+        let seen = ran.clone();
+        let handler = Arc::new(move |_| {
+            seen.store(true, Ordering::SeqCst);
+            Reply { ok: true, ..Default::default() }
+        });
+        let _server = unix::Server::bind_in(dir.path(), 1, handler).unwrap();
+        let mut stream = std::os::unix::net::UnixStream::connect(dir.path().join("1.sock")).unwrap();
+        // The é straddles the length limit.
+        let filler = "x".repeat(MAX_LINE as usize - 1);
+        let _ = stream.write_all(format!("{filler}é{filler}quit\n").as_bytes());
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        let replies: Vec<String> = BufReader::new(stream).lines().map_while(Result::ok).collect();
+        assert!(!ran.load(Ordering::SeqCst), "ran the tail of the line");
+        assert!(replies[0].contains("request too long"), "{replies:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_runtime_dir_falls_back_to_the_temp_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let fallback = dir.path().join("strata-me");
+        let used = unix::first_private_dir(Some(dir.path().join("gone/strata")), fallback.clone()).unwrap();
+        assert_eq!(used, fallback);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folders_of_other_users_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let planted = dir.path().join("strata-root");
+        unix::ensure_private_dir(&planted).unwrap();
+        // Only root can give a folder away, and only root could open it then.
+        if std::os::unix::fs::chown(&planted, Some(65534), None).is_err() {
+            return;
+        }
+        let err = unix::ensure_private_dir(&planted).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
     }
 }

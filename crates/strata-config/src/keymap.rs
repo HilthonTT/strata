@@ -221,10 +221,10 @@ impl KeyPress {
                 let mut chars = rest.chars();
                 match (chars.next(), chars.next()) {
                     (Some(c), None) => {
-                        if mods.contains(KeyModifiers::SHIFT) && c.is_ascii_lowercase() {
-                            KeyCode::Char(c.to_ascii_uppercase())
-                        } else {
-                            KeyCode::Char(c)
+                        let mut upper = c.to_uppercase();
+                        match (upper.next(), upper.next()) {
+                            (Some(u), None) if mods.contains(KeyModifiers::SHIFT) => KeyCode::Char(u),
+                            _ => KeyCode::Char(c),
                         }
                     }
                     _ => bail!("unknown key '{s}'"),
@@ -688,5 +688,10 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), Action::ALL.len());
+    }
+
+    #[test]
+    fn shift_works_on_accented_letters() {
+        assert_eq!(key("shift+é"), KeyPress::new(KeyCode::Char('É'), KeyModifiers::SHIFT));
     }
 }

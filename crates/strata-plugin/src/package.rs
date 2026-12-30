@@ -41,7 +41,7 @@ pub struct Package {
 
 impl Package {
     pub fn short_rev(&self) -> &str {
-        &self.rev[..self.rev.len().min(7)]
+        self.rev.get(..7).unwrap_or(&self.rev)
     }
 
     /// `source`, plus `path` when there is one.
@@ -277,11 +277,18 @@ impl Packages {
                 let at = pkg.path.as_deref().map(|p| format!(" in {p}/")).unwrap_or_default();
                 bail!("{} has no init.lua{at}", pkg.source);
             }
+            // `..` or a link in the repository could name any folder.
+            let root = root.canonicalize()?;
+            if !root.starts_with(clone.canonicalize()?) {
+                bail!("{} is outside the repository", pkg.path.as_deref().unwrap_or("."));
+            }
             std::fs::rename(&root, &staged).with_context(|| format!("moving {}", root.display()))?;
             let history = staged.join(".git");
             if history.exists() {
                 remove_tree(&history)?;
             }
+            // The repository may hold a link by this name; do not write through it.
+            let _ = std::fs::remove_file(staged.join(REV_FILE));
             std::fs::write(staged.join(REV_FILE), format!("{rev}\n"))?;
             let target = self.plugin_dir.join(&pkg.name);
             for old in [target.clone(), self.plugin_dir.join(format!("{}.lua", pkg.name))] {
@@ -303,11 +310,16 @@ impl Packages {
     }
 
     fn load(&self) -> Result<Manifest> {
-        match std::fs::read_to_string(&self.manifest) {
-            Ok(text) => toml::from_str(&text).with_context(|| format!("reading {}", self.manifest.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Manifest::default()),
-            Err(e) => Err(e).with_context(|| format!("reading {}", self.manifest.display())),
+        let manifest: Manifest = match std::fs::read_to_string(&self.manifest) {
+            Ok(text) => toml::from_str(&text).with_context(|| format!("reading {}", self.manifest.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Manifest::default(),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", self.manifest.display())),
+        };
+        // Names become folders that are replaced and deleted.
+        if let Some(p) = manifest.plugins.iter().find(|p| !valid_name(&p.name)) {
+            bail!("'{}' in {} is not a valid plugin name", p.name, self.manifest.display());
         }
+        Ok(manifest)
     }
 
     fn save(&self, manifest: &Manifest) -> Result<()> {
@@ -316,9 +328,11 @@ impl Packages {
             text.push('\n');
             text.push_str(&toml::to_string(manifest)?);
         }
-        let tmp = self.manifest.with_extension("toml.tmp");
+        // Dotfile managers link the manifest: replace the file, not the link.
+        let target = std::fs::canonicalize(&self.manifest).unwrap_or_else(|_| self.manifest.clone());
+        let tmp = target.with_extension("toml.tmp");
         std::fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.manifest).with_context(|| format!("writing {}", self.manifest.display()))
+        std::fs::rename(&tmp, &target).with_context(|| format!("writing {}", target.display()))
     }
 }
 
@@ -382,11 +396,12 @@ fn default_name(source: &str, path: Option<&str>) -> String {
 }
 
 /// Names become folder names and `require` paths.
+fn valid_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+}
+
 fn check_name(name: &str) -> Result<()> {
-    if name.is_empty()
-        || name.starts_with(['.', '-'])
-        || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
-    {
+    if !valid_name(name) {
         bail!("'{name}' is not a valid plugin name (letters, digits, - and _); choose one with --name");
     }
     if OFFICIAL_PLUGINS.iter().any(|(n, _)| *n == name) {
@@ -641,5 +656,87 @@ mod tests {
             .unwrap_err();
         assert!(format!("{err:#}").contains("'nope'"), "{err:#}");
         assert!(pkgs.update(&["missing".into()]).is_err());
+    }
+
+    #[test]
+    fn manifest_names_cannot_leave_the_plugin_folder() {
+        let src = repo(&[("init.lua", "-- x")]);
+        let config = tempfile::tempdir().unwrap();
+        let pkgs = Packages::new(config.path());
+        std::fs::create_dir(config.path().join("themes")).unwrap();
+        std::fs::write(config.path().join("themes/mine.toml"), "").unwrap();
+        let (source, rev) = (src.path(), head(&src.path()));
+        let text = format!("[[plugin]]\nname = '../themes'\nsource = '{}'\nrev = '{rev}'\n", source.display());
+        std::fs::write(pkgs.manifest_path(), text).unwrap();
+        assert!(pkgs.install().is_err());
+        assert!(pkgs.remove("../themes").is_err());
+        assert!(config.path().join("themes/mine.toml").exists());
+    }
+
+    #[test]
+    fn paths_cannot_leave_the_repository() {
+        let src = repo(&[("init.lua", "-- x")]);
+        let config = tempfile::tempdir().unwrap();
+        let pkgs = Packages::new(config.path());
+        let other = pkgs.plugin_dir().join("other/init.lua");
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::write(&other, "-- mine").unwrap();
+        let source = src.path().to_string_lossy().into_owned();
+        let req = |path: &str| AddRequest {
+            source: source.clone(),
+            path: Some(path.into()),
+            name: Some("new".into()),
+            ..Default::default()
+        };
+        let err = pkgs.add(&req("../other")).unwrap_err();
+        assert!(format!("{err:#}").contains("outside the repository"), "{err:#}");
+        assert!(other.exists(), "another plugin was moved away");
+        pkgs.add(&req(".")).unwrap();
+        assert!(pkgs.plugin_dir().join("new/init.lua").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_in_a_repository_cannot_reach_other_files() {
+        use std::os::unix::fs::symlink;
+        let victim = tempfile::tempdir().unwrap();
+        std::fs::create_dir(victim.path().join(".git")).unwrap();
+        std::fs::write(victim.path().join("init.lua"), "").unwrap();
+        std::fs::write(victim.path().join("notes"), "keep").unwrap();
+        let src = repo(&[("init.lua", "-- x")]);
+        symlink(victim.path(), src.path().join("sub")).unwrap();
+        symlink(victim.path().join("notes"), src.path().join(REV_FILE)).unwrap();
+        commit(&src.path(), &[]);
+
+        let config = tempfile::tempdir().unwrap();
+        let pkgs = Packages::new(config.path());
+        let source = src.path().to_string_lossy().into_owned();
+        assert!(pkgs.add(&AddRequest { source, path: Some("sub".into()), ..Default::default() }).is_err());
+        assert!(victim.path().join(".git").exists());
+
+        add(&pkgs, &src.path()).unwrap();
+        assert_eq!(std::fs::read_to_string(victim.path().join("notes")).unwrap(), "keep");
+        assert!(matches!(&pkgs.list().unwrap()[..], [Listed::Managed(_, State::Installed)]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_manifest_stays_a_link() {
+        let src = repo(&[("init.lua", "-- x")]);
+        let (config, dotfiles) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let real = dotfiles.path().join("plugins.toml");
+        std::fs::write(&real, "").unwrap();
+        let pkgs = Packages::new(config.path());
+        std::os::unix::fs::symlink(&real, pkgs.manifest_path()).unwrap();
+        add(&pkgs, &src.path()).unwrap();
+        assert!(pkgs.manifest_path().is_symlink());
+        assert!(std::fs::read_to_string(&real).unwrap().contains("[[plugin]]"));
+    }
+
+    #[test]
+    fn odd_commits_do_not_panic() {
+        let rev = "ééééé".to_string();
+        let pkg = Package { name: "a".into(), source: "a/b".into(), path: None, reference: None, rev };
+        assert_eq!(pkg.short_rev(), "ééééé");
     }
 }
