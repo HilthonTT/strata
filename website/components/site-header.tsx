@@ -1,41 +1,45 @@
 import Link from "next/link";
-import { GithubIcon } from "./github-icon";
 
 import { site } from "@/lib/site";
+import { DocsSearch } from "./docs-search";
+import { GithubIcon } from "./github-icon";
 import { Logo } from "./logo";
 
 const links = [
-  { href: "/#features", label: "Features" },
-  { href: "/#themes", label: "Themes" },
-  { href: "/docs/", label: "Docs" },
+  { href: "/docs/", label: "Docs", always: true },
+  { href: "/docs/keybindings/", label: "Keys" },
+  { href: "/docs/themes/", label: "Themes" },
   { href: "/docs/plugins/", label: "Plugins" },
 ];
 
 export function SiteHeader() {
   return (
-    <header className="sticky top-0 z-40 border-b border-white/5 bg-ink-900/70 backdrop-blur-xl">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-5">
-        <Link href="/" aria-label="strata home">
+    <header className="sticky top-0 z-40 border-b border-ink-700 bg-ink-900">
+      <div className="mx-auto flex h-16 max-w-7xl items-center gap-2 px-5">
+        <Link href="/" aria-label="strata home" className="mr-4">
           <Logo />
         </Link>
-        <nav className="flex items-center gap-1 text-sm text-mist-300">
+        <nav className="flex items-center text-sm text-mist-300">
           {links.map((l) => (
             <Link
               key={l.href}
               href={l.href}
-              className="hidden rounded-lg px-3 py-2 transition hover:bg-white/5 hover:text-white sm:block"
+              className={`px-3 py-2 transition-colors hover:text-white ${l.always ? "" : "hidden md:block"}`}
             >
               {l.label}
             </Link>
           ))}
+        </nav>
+        <div className="ml-auto flex items-center gap-1">
+          <DocsSearch />
           <a
             href={site.repo}
-            className="ml-2 flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 transition hover:border-white/25 hover:text-white"
+            aria-label="strata on GitHub"
+            className="p-2.5 text-mist-300 transition-colors hover:text-white"
           >
-            <GithubIcon />
-            <span className="hidden sm:inline">GitHub</span>
+            <GithubIcon className="size-5" />
           </a>
-        </nav>
+        </div>
       </div>
     </header>
   );

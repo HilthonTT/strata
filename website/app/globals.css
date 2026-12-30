@@ -27,8 +27,17 @@
   color-scheme: dark;
 }
 
-html {
-  scroll-behavior: smooth;
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-brand-light);
+    outline-offset: 2px;
+  }
 }
 
 body {
@@ -40,33 +49,52 @@ body {
   background: color-mix(in oklab, var(--color-brand) 40%, transparent);
 }
 
-/* Gradient text for headings. */
-.text-layers {
-  background: linear-gradient(
-    100deg,
-    var(--color-mist-100),
-    var(--color-brand-light) 40%,
-    var(--color-brand)
-  );
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+/* Documentation text. */
+@utility prose {
+  --tw-prose-invert-body: var(--color-mist-300);
+  --tw-prose-invert-headings: #ffffff;
+  --tw-prose-invert-bold: var(--color-mist-100);
+  --tw-prose-invert-links: var(--color-brand-light);
+  --tw-prose-invert-bullets: var(--color-ink-600);
+  --tw-prose-invert-hr: var(--color-ink-700);
+  --tw-prose-invert-th-borders: var(--color-ink-600);
+  --tw-prose-invert-td-borders: var(--color-ink-700);
 }
 
-/* Faint grid behind the hero. */
-.bg-grid {
-  background-image:
-    linear-gradient(to right, rgb(255 255 255 / 0.035) 1px, transparent 1px),
-    linear-gradient(to bottom, rgb(255 255 255 / 0.035) 1px, transparent 1px);
-  background-size: 44px 44px;
-  mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, black, transparent);
+.prose h1 {
+  font-size: 2.25rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
-/* Code blocks from rehype-pretty-code. */
+.prose h2,
+.prose h3 {
+  scroll-margin-top: 5.5rem;
+  letter-spacing: -0.01em;
+}
+
+.prose h2 {
+  margin-top: 3rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--color-ink-700);
+}
+
+.prose :is(p, li) {
+  max-width: 44rem;
+}
+
+.prose a {
+  text-decoration: none;
+}
+
+.prose a:hover {
+  text-decoration: underline;
+}
+
 .prose pre {
-  background: var(--color-ink-950) !important;
+  background: var(--color-ink-950);
   border: 1px solid var(--color-ink-700);
-  border-radius: 0.75rem;
+  border-radius: 0.375rem;
   padding: 1rem 1.1rem;
   font-size: 0.85rem;
   line-height: 1.65;
@@ -74,9 +102,8 @@ body {
 
 .prose :not(pre) > code {
   background: var(--color-ink-800);
-  border: 1px solid var(--color-ink-700);
-  border-radius: 0.375rem;
-  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+  padding: 0.12rem 0.35rem;
   font-weight: 500;
 }
 
@@ -86,10 +113,9 @@ body {
 }
 
 .prose table {
-  font-size: 0.875rem;
+  font-size: 0.9rem;
 }
 
-.prose h2,
-.prose h3 {
-  scroll-margin-top: 6rem;
+.prose td {
+  vertical-align: top;
 }

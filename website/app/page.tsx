@@ -1,371 +1,294 @@
 import Link from "next/link";
-import {
-  ArrowRight,
-  Boxes,
-  Container,
-  FileSearch,
-  GitBranch,
-  HardDrive,
-  Image as ImageIcon,
-  Keyboard,
-  Layers,
-  Network,
-  Palette,
-  Puzzle,
-  Undo2,
-} from "lucide-react";
+import { ArrowRight } from "lucide-react";
 
 import { CopyCommand } from "@/components/copy-command";
-import { GithubIcon } from "@/components/github-icon";
+import { Kbd } from "@/components/mdx-parts";
 import { Media } from "@/components/media";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { ThemeGallery } from "@/components/theme-gallery";
+import { ViewTour } from "@/components/view-tour";
 import { site } from "@/lib/site";
 
-const strata = ["#ff4d68", "#f0193d", "#c8102e", "#8f0f24", "#620e1c"];
-
-/** Soft horizontal bands, a nod to geological strata. */
-function Bands() {
+/** The logo's three layers as a rule across the page. */
+function Layers() {
   return (
-    <div
-      aria-hidden
-      className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[56rem] overflow-hidden [mask-image:linear-gradient(to_bottom,black_45%,transparent)]"
-    >
-      <div className="bg-grid absolute inset-0" />
-      {strata.map((c, i) => (
-        <div
-          key={c}
-          className="absolute left-1/2 h-40 w-[140%] -translate-x-1/2 rounded-[100%] blur-3xl"
-          style={{
-            top: `${6 + i * 7}rem`,
-            background: c,
-            opacity: 0.07 + (4 - i) * 0.012,
-            transform: `translateX(-50%) rotate(${-4 + i * 2}deg)`,
-          }}
-        />
-      ))}
+    <div aria-hidden>
+      <div className="h-1.5 bg-[#ff5a72]" />
+      <div className="h-1.5 bg-[#f0193d]" />
+      <div className="h-1.5 bg-[#b01030]" />
     </div>
   );
 }
 
 function Section({
-  id,
-  eyebrow,
   title,
   intro,
   children,
 }: {
-  id?: string;
-  eyebrow: string;
-  title: React.ReactNode;
-  intro?: string;
+  title: string;
+  intro: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
-    <section id={id} className="mx-auto max-w-7xl scroll-mt-24 px-5 py-24">
-      <p className="font-mono text-xs uppercase tracking-[0.25em] text-brand">
-        {eyebrow}
-      </p>
-      <h2 className="mt-3 max-w-3xl text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-        {title}
-      </h2>
-      {intro && (
-        <p className="mt-4 max-w-2xl text-lg leading-relaxed text-mist-300">
+    <section className="border-t border-ink-700">
+      <div className="mx-auto max-w-7xl px-5 py-20">
+        <h2 className="text-3xl font-semibold tracking-tight text-white">
+          {title}
+        </h2>
+        <p className="mt-3 max-w-2xl text-lg leading-relaxed text-mist-300">
           {intro}
         </p>
-      )}
-      <div className="mt-12">{children}</div>
+        <div className="mt-10">{children}</div>
+      </div>
     </section>
   );
 }
 
-function Showcase({
+function DocLink({ href, children }: { href: string; children: string }) {
+  return (
+    <Link
+      href={href}
+      className="inline-flex items-center gap-2 font-medium text-brand-light hover:underline"
+    >
+      {children} <ArrowRight aria-hidden className="size-4" />
+    </Link>
+  );
+}
+
+function Workflow({
   title,
   text,
+  keys,
   media,
   alt,
-  icon: Icon,
-  className = "",
+  href,
+  link,
 }: {
   title: string;
   text: string;
+  keys: [string, string][];
   media: string;
   alt: string;
-  icon: React.ComponentType<{ className?: string }>;
-  className?: string;
+  href: string;
+  link: string;
 }) {
   return (
-    <div
-      className={`group flex flex-col overflow-hidden rounded-3xl border border-white/[0.07] bg-ink-850 ${className}`}
-    >
-      <div className="p-7 pb-0">
-        <span className="inline-flex rounded-xl bg-white/5 p-2.5 text-brand-light ring-1 ring-white/10">
-          <Icon className="size-5" />
-        </span>
-        <h3 className="mt-4 text-lg font-semibold text-white">{title}</h3>
-        <p className="mt-1.5 text-sm leading-relaxed text-mist-300">{text}</p>
+    <div className="grid items-center gap-8 lg:grid-cols-[22rem_1fr] lg:gap-12">
+      <div>
+        <h3 className="text-xl font-semibold text-white">{title}</h3>
+        <p className="mt-2 leading-relaxed text-mist-300">{text}</p>
+        <dl className="mt-5 grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2.5 text-sm">
+          {keys.map(([key, action]) => (
+            <div key={key} className="contents">
+              <dt>
+                <Kbd>{key}</Kbd>
+              </dt>
+              <dd className="text-mist-300">{action}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-6">
+          <DocLink href={href}>{link}</DocLink>
+        </p>
       </div>
-      <div className="mt-6 flex-1 px-3 pb-3">
-        <Media
-          src={media}
-          alt={alt}
-          className="transition duration-500 group-hover:scale-[1.01]"
-        />
-      </div>
+      <Media src={media} alt={alt} />
     </div>
   );
 }
 
-const capabilities = [
-  {
-    icon: GitBranch,
-    title: "Git aware",
-    text: "Status markers in the panel, and a menu to diff, stage, commit, and read the log or blame.",
-  },
-  {
-    icon: Undo2,
-    title: "Undo",
-    text: "Renames, moves, copies, new files and trashing can all be undone with u.",
-  },
-  {
-    icon: Layers,
-    title: "Panels & tabs",
-    text: "Up to six panels side by side, and tabs to keep whole workspaces apart.",
-  },
-  {
-    icon: ImageIcon,
-    title: "Rich preview",
-    text: "Code, Markdown, images over kitty, sixel or iTerm2, PDFs, video, documents, CSV, JSON and SQLite.",
-  },
-  {
-    icon: Container,
-    title: "Docker",
-    text: "Start, stop and inspect containers, read logs, or browse their filesystem.",
-  },
-  {
-    icon: Keyboard,
-    title: "Your keys",
-    text: "Vim-style by default, a classic ctrl+c / ctrl+v preset, and every key remappable.",
-  },
-  {
-    icon: Palette,
-    title: "28 themes",
-    text: "Catppuccin, Nord, Tokyo Night, Gruvbox, Rosé Pine, Dracula and more.",
-  },
-  {
-    icon: Puzzle,
-    title: "Lua plugins",
-    text: "Add keys, commands, panels, previewers, columns and sort orders, or veto deletes and moves.",
-  },
+const more: [string, string, string][] = [
+  [
+    "Previews",
+    "Code, Markdown, images, PDFs, video frames, office documents, CSV, JSON and SQLite.",
+    "/docs/preview/",
+  ],
+  [
+    "Archives",
+    "Walk into zip and tar files like folders, extract them, or make new ones.",
+    "/docs/file-operations/#archives",
+  ],
+  [
+    "Docker",
+    "Start and stop containers, read their logs and browse their filesystems.",
+    "/docs/docker/",
+  ],
+  [
+    "Sync and duplicates",
+    "Mirror one panel to another after seeing the plan, and clear out extra copies.",
+    "/docs/file-operations/#sync",
+  ],
+  [
+    "Tags and layouts",
+    "Colour-tag files, and reopen a whole set of tabs and panels by name.",
+    "/docs/panels-and-tabs/#layouts",
+  ],
+  [
+    "Your keys",
+    "Vim-style by default, a classic ctrl+c / ctrl+v preset, and every key can change.",
+    "/docs/keybindings/",
+  ],
 ];
 
 export default function Home() {
   return (
     <>
       <SiteHeader />
-      <main className="relative isolate">
-        <Bands />
-
-        {/* Hero */}
-        <section className="mx-auto max-w-7xl px-5 pt-20 pb-12 text-center sm:pt-28">
-          <Link
-            href="/docs/"
-            className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-4 py-1.5 text-xs text-mist-300 transition hover:border-white/25 hover:text-white"
-          >
-            <span className="size-1.5 rounded-full bg-ok" />
-            Written in Rust · runs on Linux, macOS and Windows
-            <ArrowRight className="size-3" />
-          </Link>
-          <h1 className="mx-auto mt-8 max-w-4xl text-5xl font-semibold tracking-tight text-white sm:text-7xl">
-            Your files, <span className="text-layers">in layers.</span>
+      <main>
+        <section className="mx-auto max-w-7xl px-5 pt-16 pb-14 sm:pt-24">
+          <h1 className="max-w-4xl text-4xl leading-[1.08] font-semibold tracking-tight text-white sm:text-6xl">
+            A file manager that never makes you leave the terminal.
           </h1>
-          <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-mist-300 sm:text-xl">
-            strata is a fast terminal file explorer with side-by-side panels,
-            rich previews, git, undo, remote connections, Docker and a disk
-            dashboard. Everything you need, nothing you don&apos;t.
+          <p className="mt-6 max-w-2xl text-lg leading-relaxed text-mist-300">
+            strata puts panels, previews, git, undo, disk usage, Docker and
+            remote servers behind a few keys. It is written in Rust and runs on
+            Linux, macOS and Windows.
           </p>
-          <div className="mt-10 flex flex-col items-center gap-4">
+          <div className="mt-8">
             <CopyCommand command={site.install} />
-            <div className="flex flex-wrap justify-center gap-3">
-              <Link
-                href="/docs/installation/"
-                className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-ink-900 transition hover:bg-mist-100"
-              >
-                Get started <ArrowRight className="size-4" />
-              </Link>
-              <a
-                href={site.repo}
-                className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-5 py-2.5 text-sm font-semibold text-white transition hover:border-white/30"
-              >
-                <GithubIcon /> Star on GitHub
-              </a>
-            </div>
+            <p className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+              <DocLink href="/docs/quick-start/">Quick start</DocLink>
+              <DocLink href="/docs/installation/">Other ways to install</DocLink>
+            </p>
           </div>
         </section>
 
-        <div className="relative mx-auto max-w-6xl px-5">
-          <div
-            aria-hidden
-            className="absolute inset-x-16 top-10 -z-10 h-[80%] rounded-full bg-gradient-to-r from-brand/25 via-brand-deep/30 to-brand/20 blur-3xl"
-          />
-          <Media
-            src="overview.gif"
-            alt="strata browsing a project: previews, filtering and the dashboard"
-            priority
-          />
-        </div>
-
-        {/* Showcase */}
-        <Section
-          id="features"
-          eyebrow="Features"
-          title={
-            <>
-              Everything a file manager should do,{" "}
-              <span className="text-layers">right in your terminal</span>.
-            </>
-          }
-          intro="Copy, move, rename and delete in the background with live progress. Search names or contents. Keep an eye on your disks. Reach your NAS and containers without leaving the keyboard."
-        >
-          <div className="grid gap-5 lg:grid-cols-2">
-            <Showcase
-              icon={Boxes}
-              title="File operations that keep up"
-              text="Mark files, copy them to the next panel, rename in bulk with your editor — and undo any of it."
-              media="file-operations.gif"
-              alt="Copying between panels, renaming and undoing in strata"
-            />
-            <Showcase
-              icon={FileSearch}
-              title="Find anything"
-              text="Fuzzy-find files across a project, or search inside them with ripgrep and jump straight to the line."
-              media="search.gif"
-              alt="Fuzzy finding and content search in strata"
-            />
-            <Showcase
-              icon={HardDrive}
-              title="A dashboard for your disks"
-              text="Free space, IOPS, throughput and latency per device, memory pressure from PSI, and an ncdu-style view of what is eating your space."
-              media="dashboard.png"
-              alt="The strata dashboard"
-            />
-            <Showcase
-              icon={Network}
-              title="NAS connections, handled"
-              text="SMB, NFS, SFTP, S3, WebDAV, FTP and any rclone remote, with live reachability, a step-by-step connection check, and passwords kept in your system keychain."
-              media="nas.png"
-              alt="NAS connections in strata"
+        <Layers />
+        <div className="bg-ink-850">
+          <div className="mx-auto max-w-7xl px-5 py-10 sm:py-14">
+            <Media
+              src="overview.gif"
+              still="main.png"
+              alt="strata browsing a project: previews, git markers, filtering and the dashboard"
+              priority
             />
           </div>
+        </div>
 
-          <div className="mt-5 grid gap-px overflow-hidden rounded-3xl border border-white/[0.07] bg-white/[0.07] sm:grid-cols-2 lg:grid-cols-4">
-            {capabilities.map(({ icon: Icon, title, text }) => (
-              <div key={title} className="bg-ink-850 p-7">
-                <Icon className="size-5 text-brand" />
-                <h3 className="mt-4 font-semibold text-white">{title}</h3>
-                <p className="mt-1.5 text-sm leading-relaxed text-mist-300">
-                  {text}
-                </p>
-              </div>
-            ))}
+        <Section
+          title="Made for the things you do all day"
+          intro="Copying, renaming and searching take a key or two. Long jobs run in the background, and most of what you do can be undone."
+        >
+          <div className="space-y-20">
+            <Workflow
+              title="Move files without worrying"
+              text="Mark what you need and send it to the next panel. strata asks about name clashes, shows the progress, and can take it back."
+              keys={[
+                ["space", "Mark files"],
+                ["c", "Copy them to the next panel"],
+                ["g r", "Rename by pattern, with a live preview"],
+                ["u", "Undo"],
+              ]}
+              media="file-operations.gif"
+              alt="Copying between panels, renaming, trashing and undoing in strata"
+              href="/docs/file-operations/"
+              link="File operations"
+            />
+            <Workflow
+              title="Find it by name, contents or age"
+              text="Narrow the folder as you type, search a whole project, or list every log over 100 MB. Content matches open in your editor at the right line."
+              keys={[
+                ["/", "Filter this folder"],
+                ["f", "Fuzzy-find below it"],
+                ["ctrl+g", "Search inside files"],
+                ["g s", "Find by size, age, type or tag"],
+              ]}
+              media="search.gif"
+              alt="Fuzzy finding and content search in strata"
+              href="/docs/search/"
+              link="Search"
+            />
           </div>
         </Section>
 
-        {/* Themes */}
         <Section
-          id="themes"
-          eyebrow="Themes"
-          title="Looks right in any terminal."
-          intro="Pick a theme with T and watch it change as you scroll. Custom themes are a dozen hex codes, and can inherit from a built-in one."
+          title="More than a list of files"
+          intro="Disks, network shares and git are part of strata too, each one key away."
+        >
+          <ViewTour />
+          <dl className="mt-16 grid gap-x-10 border-t border-ink-700 sm:grid-cols-2 lg:grid-cols-3">
+            {more.map(([title, text, href]) => (
+              <div key={title} className="border-b border-ink-700 py-6">
+                <dt>
+                  <Link
+                    href={href}
+                    className="font-medium text-white hover:text-brand-light"
+                  >
+                    {title}
+                  </Link>
+                </dt>
+                <dd className="mt-1.5 leading-relaxed text-mist-400">{text}</dd>
+              </div>
+            ))}
+          </dl>
+        </Section>
+
+        <Section
+          title="28 themes, or yours"
+          intro={
+            <>
+              Press <Kbd>T</Kbd> and the whole app changes as you move through
+              the list. A custom theme is 13 colours in a TOML file.
+            </>
+          }
         >
           <ThemeGallery />
         </Section>
 
-        {/* Plugins */}
         <Section
-          eyebrow="Plugins"
-          title="Make it yours with a few lines of Lua."
-          intro="Plugins can bind keys, add commands, react to events, draw their own panels and preview new file types. git, bookmarks, archive, zoxide and protect ship with strata."
+          title="Extend it in Lua"
+          intro="Plugins add keys, commands, panels, previews, columns and sort orders, and can refuse a delete. An error in one shows a message and strata carries on."
         >
-          <div className="grid items-center gap-10 lg:grid-cols-2">
-            <pre className="overflow-x-auto rounded-3xl border border-white/[0.07] bg-ink-950 p-7 font-mono text-[0.85rem] leading-7 text-mist-300">
+          <div className="grid items-center gap-10 lg:grid-cols-[1fr_22rem] lg:gap-12">
+            <pre className="overflow-x-auto rounded-md border border-ink-700 bg-ink-950 p-6 font-mono text-[0.85rem] leading-7 text-mist-300">
               <code>
                 <span className="text-mist-400">
                   -- ~/.config/strata/plugins/projects.lua
                 </span>
-                {"\n"}
-                <span className="text-brand">strata</span>.map(
+                {"\n"}strata.map(
                 <span className="text-warn">&quot;g p&quot;</span>,{" "}
-                <span className="text-brand">function</span>(ctx){"\n"}
-                {"  "}
-                <span className="text-brand">strata</span>.cd(os.getenv(
+                <span className="text-brand-light">function</span>(ctx){"\n"}
+                {"  "}strata.cd(os.getenv(
                 <span className="text-warn">&quot;HOME&quot;</span>) ..{" "}
                 <span className="text-warn">&quot;/projects&quot;</span>){"\n"}
-                <span className="text-brand">end</span>,{" "}
+                <span className="text-brand-light">end</span>,{" "}
                 <span className="text-warn">&quot;Go to projects&quot;</span>)
-                {"\n\n"}
-                <span className="text-brand">strata</span>.statusline(
-                <span className="text-brand">function</span>(ctx){"\n"}
+                {"\n\n"}strata.statusline(
+                <span className="text-brand-light">function</span>(ctx){"\n"}
                 {"  "}
-                <span className="text-brand">return</span> #ctx.selected ..{" "}
-                <span className="text-warn">&quot; selected&quot;</span>
+                <span className="text-brand-light">return</span> #ctx.selected
+                .. <span className="text-warn">&quot; selected&quot;</span>
                 {"\n"}
-                <span className="text-brand">end</span>)
+                <span className="text-brand-light">end</span>)
               </code>
             </pre>
-            <ul className="space-y-5 text-mist-300">
-              {[
-                [
-                  "Keys and commands",
-                  "Bind any key sequence or add :commands to the palette.",
-                ],
-                [
-                  "UI panels and previewers",
-                  "Render your own panel next to the files, or preview new formats.",
-                ],
-                [
-                  "Safe by design",
-                  "A broken plugin shows an error — it never takes strata down.",
-                ],
-              ].map(([title, text]) => (
-                <li key={title} className="flex gap-4">
-                  <span className="mt-1.5 size-2 shrink-0 rounded-full bg-gradient-to-br from-brand-light to-brand" />
-                  <span>
-                    <span className="font-semibold text-white">{title}.</span>{" "}
-                    {text}
-                  </span>
-                </li>
-              ))}
-              <li>
-                <Link
-                  href="/docs/plugins/"
-                  className="inline-flex items-center gap-2 font-semibold text-brand-light hover:underline"
-                >
-                  Read the plugin API <ArrowRight className="size-4" />
-                </Link>
-              </li>
-            </ul>
+            <div>
+              <p className="leading-relaxed text-mist-300">
+                git, bookmarks, archive, zoxide and protect come with strata.
+                Install others from any git repository:
+              </p>
+              <p className="mt-4 overflow-x-auto font-mono text-sm whitespace-nowrap text-mist-100">
+                <span className="text-brand select-none">$ </span>strata plugin
+                add owner/repo
+              </p>
+              <p className="mt-6">
+                <DocLink href="/docs/plugins/">Plugin guide and API</DocLink>
+              </p>
+            </div>
           </div>
         </Section>
 
-        {/* CTA */}
-        <section className="mx-auto max-w-7xl px-5 pb-28">
-          <div className="relative overflow-hidden rounded-3xl border border-white/[0.07] bg-ink-850 px-8 py-16 text-center">
-            <div
-              aria-hidden
-              className="absolute inset-0 -z-0 bg-gradient-to-br from-brand/10 via-transparent to-brand-deep/20"
-            />
-            <h2 className="relative text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-              Install strata in under a minute.
+        <Layers />
+        <section className="bg-ink-850">
+          <div className="mx-auto max-w-7xl px-5 py-16">
+            <h2 className="text-3xl font-semibold tracking-tight text-white">
+              Try it on your own files
             </h2>
-            <p className="relative mx-auto mt-4 max-w-xl text-mist-300">
-              One command with Cargo, or grab a prebuilt binary for Linux, macOS
-              or Windows from the releases page.
+            <p className="mt-3 mb-7 max-w-2xl text-lg leading-relaxed text-mist-300">
+              Building from source needs Rust 1.95 or newer. Press{" "}
+              <Kbd>?</Kbd> inside strata to see every key.
             </p>
-            <div className="relative mt-8 flex justify-center">
-              <CopyCommand command={site.install} />
-            </div>
+            <CopyCommand command={site.install} />
           </div>
         </section>
       </main>

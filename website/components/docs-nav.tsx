@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown } from "lucide-react";
 
 import { allDocs, docs } from "@/lib/docs";
+import { site } from "@/lib/site";
 
 function useCurrent() {
   const path = usePathname();
@@ -14,23 +15,22 @@ function useCurrent() {
 export function DocsSidebar() {
   const current = useCurrent();
   return (
-    <nav className="space-y-8 text-sm">
+    <nav aria-label="Documentation" className="space-y-7 text-sm">
       {docs.map((section) => (
         <div key={section.title}>
-          <p className="mb-2 px-3 font-mono text-xs uppercase tracking-widest text-mist-400">
-            {section.title}
-          </p>
-          <ul className="space-y-0.5">
+          <p className="mb-2 font-medium text-mist-100">{section.title}</p>
+          <ul className="border-l border-ink-700">
             {section.links.map((link) => {
               const active = current === link.href;
               return (
                 <li key={link.href}>
                   <Link
                     href={link.href}
-                    className={`block rounded-lg px-3 py-1.5 transition ${
+                    aria-current={active ? "page" : undefined}
+                    className={`-ml-px block border-l-2 py-1.5 pl-4 transition-colors ${
                       active
-                        ? "bg-brand/10 font-medium text-brand"
-                        : "text-mist-300 hover:bg-white/5 hover:text-white"
+                        ? "border-brand bg-ink-850 text-white"
+                        : "border-transparent text-mist-400 hover:text-white"
                     }`}
                   >
                     {link.title}
@@ -45,42 +45,72 @@ export function DocsSidebar() {
   );
 }
 
+/** The sidebar as a menu above the article, on small screens. */
+export function DocsMenu() {
+  const current = useCurrent();
+  const page = allDocs.find((d) => d.href === current);
+  return (
+    // The key closes the menu when a page is picked.
+    <details
+      key={current}
+      className="group mb-8 rounded-md border border-ink-700 bg-ink-850 lg:hidden"
+    >
+      <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm text-mist-300 [&::-webkit-details-marker]:hidden">
+        <span>
+          Documentation
+          {page && <span className="text-white"> / {page.title}</span>}
+        </span>
+        <ChevronDown aria-hidden className="size-4 group-open:rotate-180" />
+      </summary>
+      <div className="border-t border-ink-700 p-4">
+        <DocsSidebar />
+      </div>
+    </details>
+  );
+}
+
+/** The sidebar section a page belongs to, above its title. */
+export function DocsSectionLabel() {
+  const current = useCurrent();
+  const section = docs.find((s) => s.links.some((l) => l.href === current));
+  return section ? (
+    <p className="mb-2 text-sm text-brand-light">{section.title}</p>
+  ) : null;
+}
+
 export function DocsPager() {
   const current = useCurrent();
   const index = allDocs.findIndex((d) => d.href === current);
   const prev = index > 0 ? allDocs[index - 1] : undefined;
-  const next =
-    index >= 0 && index < allDocs.length - 1 ? allDocs[index + 1] : undefined;
+  const next = index >= 0 ? allDocs[index + 1] : undefined;
   return (
-    <div className="mt-16 grid gap-4 border-t border-white/5 pt-8 sm:grid-cols-2">
-      {prev ? (
-        <Link
-          href={prev.href}
-          className="group rounded-xl border border-white/10 p-4 transition hover:border-white/25"
-        >
-          <span className="flex items-center gap-1 text-xs text-mist-400">
-            <ArrowLeft className="size-3" /> Previous
-          </span>
-          <span className="mt-1 block font-medium text-white">
-            {prev.title}
-          </span>
-        </Link>
-      ) : (
-        <span />
-      )}
-      {next && (
-        <Link
-          href={next.href}
-          className="group rounded-xl border border-white/10 p-4 text-right transition hover:border-white/25"
-        >
-          <span className="flex items-center justify-end gap-1 text-xs text-mist-400">
-            Next <ArrowRight className="size-3" />
-          </span>
-          <span className="mt-1 block font-medium text-white">
-            {next.title}
-          </span>
-        </Link>
-      )}
+    <div className="mt-16">
+      <a
+        href={`${site.repo}/edit/main/website/app${current}page.mdx`}
+        className="text-sm text-mist-400 hover:text-white"
+      >
+        Edit this page on GitHub
+      </a>
+      <div className="mt-5 flex justify-between gap-4 border-t border-ink-700 pt-6 font-medium text-mist-100">
+        {prev ? (
+          <Link
+            href={prev.href}
+            className="flex items-center gap-2 hover:text-brand-light"
+          >
+            <ArrowLeft aria-hidden className="size-4" /> {prev.title}
+          </Link>
+        ) : (
+          <span />
+        )}
+        {next && (
+          <Link
+            href={next.href}
+            className="flex items-center gap-2 text-right hover:text-brand-light"
+          >
+            {next.title} <ArrowRight aria-hidden className="size-4" />
+          </Link>
+        )}
+      </div>
     </div>
   );
 }

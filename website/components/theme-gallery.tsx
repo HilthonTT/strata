@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { asset } from "@/lib/site";
+import { Media } from "./media";
 
 const themes = [
   {
@@ -58,42 +58,33 @@ const themes = [
 export function ThemeGallery() {
   const [active, setActive] = useState(themes[0]);
   return (
-    <div className="grid gap-8 lg:grid-cols-[17rem_1fr]">
-      <div className="flex gap-2 overflow-x-auto pb-2 lg:flex-col lg:overflow-visible lg:pb-0">
+    <div>
+      <div className="mb-5 flex flex-wrap gap-2">
         {themes.map((t) => (
           <button
             key={t.id}
             type="button"
+            aria-pressed={active.id === t.id}
             onClick={() => setActive(t)}
-            className={`flex shrink-0 items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm transition ${
+            className={`flex items-center gap-2.5 rounded-md border px-3 py-2 text-sm transition-colors ${
               active.id === t.id
-                ? "border-brand/50 bg-white/[0.06] text-white"
-                : "border-white/5 text-mist-300 hover:border-white/15 hover:text-white"
+                ? "border-brand bg-ink-850 text-white"
+                : "border-ink-700 text-mist-300 hover:border-ink-600 hover:text-white"
             }`}
           >
-            <span className="flex">
-              {t.swatch.map((c, i) => (
-                <span
-                  key={c}
-                  className="size-4 rounded-full ring-2 ring-ink-900"
-                  style={{ background: c, marginLeft: i === 0 ? 0 : -6 }}
-                />
+            <span className="flex overflow-hidden rounded-sm ring-1 ring-white/15">
+              {t.swatch.map((c) => (
+                <span key={c} className="h-3.5 w-2" style={{ background: c }} />
               ))}
             </span>
             {t.label}
           </button>
         ))}
-        <p className="hidden px-1 pt-2 text-sm text-mist-400 lg:block">
-          …and 20 more, plus your own in{" "}
-          <code className="font-mono text-mist-300">themes/*.toml</code>.
-        </p>
       </div>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
+      <Media
         key={active.id}
-        src={asset(`/media/${active.file}`)}
+        src={active.file}
         alt={`strata with the ${active.label} theme`}
-        className="w-full rounded-2xl shadow-2xl ring-1 shadow-black/50 ring-white/10"
       />
     </div>
   );

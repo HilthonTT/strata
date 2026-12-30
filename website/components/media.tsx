@@ -6,6 +6,8 @@ type MediaProps = {
   caption?: string;
   className?: string;
   priority?: boolean;
+  /** Shown instead of a GIF to people who prefer reduced motion. */
+  still?: string;
 };
 
 /** A screenshot or GIF of strata, recorded with `cargo xtask media`. */
@@ -15,23 +17,32 @@ export function Media({
   caption,
   className = "",
   priority,
+  still,
 }: MediaProps) {
   const img = (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={asset(src.startsWith("/") ? src : `/media/${src}`)}
-      alt={alt}
-      loading={priority ? "eager" : "lazy"}
-      className={`w-full rounded-2xl shadow-2xl ring-1 shadow-black/50 ring-white/10 ${className}`}
-    />
+    <picture>
+      {still && (
+        <source
+          media="(prefers-reduced-motion: reduce)"
+          srcSet={asset(`/media/${still}`)}
+        />
+      )}
+      {/* The recorder draws its own window frame and rounded corners. */}
+      <img
+        src={asset(`/media/${src}`)}
+        alt={alt}
+        width={1378}
+        height={864}
+        loading={priority ? "eager" : "lazy"}
+        className={`h-auto w-full rounded-[0.6rem] ring-1 ring-ink-700 ${className}`}
+      />
+    </picture>
   );
   if (!caption) return img;
   return (
     <figure className="not-prose my-8">
       {img}
-      <figcaption className="mt-3 text-center text-sm text-mist-400">
-        {caption}
-      </figcaption>
+      <figcaption className="mt-3 text-sm text-mist-400">{caption}</figcaption>
     </figure>
   );
 }
