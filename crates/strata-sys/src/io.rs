@@ -142,10 +142,14 @@ fn is_physical(name: &str) -> bool {
 
 #[cfg(not(target_os = "linux"))]
 fn read_counters(sampler: &mut IoSampler) -> HashMap<String, Counters> {
-    let disks = sampler.disks.get_or_insert_with(sysinfo::Disks::new_with_refreshed_list);
+    if sampler.disks.is_none() {
+        sampler.disks = sysinfo::Disks::new_with_refreshed_list().ok();
+    }
+    let Some(disks) = &mut sampler.disks else {
+        return HashMap::new();
+    };
     disks.refresh(true);
     disks
-        .list()
         .iter()
         .map(|d| {
             let u = d.usage();
