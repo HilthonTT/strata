@@ -11,7 +11,7 @@ use strata_core::Entry;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::{block, centered, dim, fit, scrollbar, truncate};
-use crate::app::overlay::{ConflictState, Overlay, PickerState, RenamePreview};
+use crate::app::input::overlay::{ConflictState, Overlay, PickerState, RenamePreview};
 use crate::app::{App, View};
 
 pub fn draw(frame: &mut Frame, app: &App, area: Rect) {

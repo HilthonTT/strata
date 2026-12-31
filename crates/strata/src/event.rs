@@ -14,7 +14,7 @@ use strata_sys::docker::Container;
 use strata_sys::du::{UsageReport, UsageTree};
 use strata_sys::{DiskInfo, IoStats, MemorySnapshot};
 
-use crate::app::grep::GrepResult;
+use crate::app::browse::grep::GrepResult;
 use crate::app::preview::PreviewContent;
 
 #[derive(Debug, Clone, Default)]
@@ -40,7 +40,7 @@ pub enum AppEvent {
         content: PreviewContent,
     },
     /// A thumbnail for the grid view.
-    Thumb(Box<crate::app::thumbs::ThumbDone>),
+    Thumb(Box<crate::app::preview::thumbs::ThumbDone>),
     Docker(Result<Vec<Container>, String>),
     DockerChanged,
     Nas(Vec<NasStatus>),
@@ -96,7 +96,7 @@ pub enum AppEvent {
         lines: Vec<String>,
     },
     /// A sync plan is ready to confirm (or to show, for a dry run).
-    SyncPlanned(Box<crate::app::sync::SyncRequest>),
+    SyncPlanned(Box<crate::app::files::sync::SyncRequest>),
     /// Duplicate files found below `root`.
     Dupes {
         root: PathBuf,

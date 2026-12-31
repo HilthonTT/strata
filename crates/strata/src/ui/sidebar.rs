@@ -10,7 +10,7 @@ use strata_core::nas::Reachability;
 use unicode_width::UnicodeWidthStr;
 
 use super::{bar, block, highlight, list_row, scrollbar, tag_color, truncate};
-use crate::app::sidebar::SidebarItem;
+use crate::app::browse::sidebar::SidebarItem;
 use crate::app::{App, Focus};
 
 /// Columns of a disk's usage meter.

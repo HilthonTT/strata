@@ -15,9 +15,9 @@ use strata_core::EntryKind;
 use unicode_width::UnicodeWidthStr;
 
 use super::{block, fit, highlight, icons, list_row, panels_focused, scrollbar, tag_color, truncate, truncate_left};
-use crate::app::mouse::Crumb;
-use crate::app::panel::Panel;
-use crate::app::thumbs::{Grid, Slot};
+use crate::app::browse::panel::Panel;
+use crate::app::input::mouse::Crumb;
+use crate::app::preview::thumbs::{Grid, Slot};
 use crate::app::{short_path, App};
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {

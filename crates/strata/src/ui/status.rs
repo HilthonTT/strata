@@ -12,7 +12,7 @@ use strata_plugin::Level;
 use unicode_width::UnicodeWidthStr;
 
 use super::{key_hints, truncate};
-use crate::app::mouse::{TopHit, TopTarget};
+use crate::app::input::mouse::{TopHit, TopTarget};
 use crate::app::{App, Focus, View};
 
 /// Draws the top bar and returns where its views and tabs are, for clicks.
