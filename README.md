@@ -55,6 +55,18 @@ Panels, previews, git, undo, disk usage, Docker and remote servers behind a few 
 
 ## Install
 
+Download the archive for your system from the [latest release](https://github.com/HilthonTT/strata/releases/latest), unpack it and put `strata` in a folder on your `PATH`:
+
+| System | File |
+| --- | --- |
+| Linux | `…-x86_64-unknown-linux-gnu.tar.gz`, or `aarch64` for ARM64 |
+| macOS | `…-aarch64-apple-darwin.tar.gz` for Apple Silicon, `x86_64` for Intel |
+| Windows | `…-x86_64-pc-windows-msvc.zip` |
+
+The binaries are not signed, so macOS and Windows warn about them the first time. The [installation guide](https://hilthontt.github.io/strata/docs/installation/) shows how to check a download and open it.
+
+To build it from source instead:
+
 ```sh
 git clone https://github.com/HilthonTT/strata && cd strata
 make install            # installs to ~/.local/bin
@@ -62,11 +74,11 @@ make install            # installs to ~/.local/bin
 
 Or install with Cargo: `cargo install --locked --git https://github.com/HilthonTT/strata strata`.
 
-Coming with the first tagged release (not available yet): prebuilt binaries for Linux, macOS and Windows, a Homebrew formula, an AUR package, a Nix flake (`nix run github:HilthonTT/strata` once released) and crates.io. The recipes are in [`packaging/`](packaging) and [`flake.nix`](flake.nix).
+Not available yet: a Homebrew formula, an AUR package and crates.io. The recipes are in [`packaging/`](packaging) and [`flake.nix`](flake.nix).
 
 `make install` also installs the man page (`man strata`); with Cargo, run `strata --man > ~/.local/share/man/man1/strata.1`.
 
-You need Rust 1.95 or newer. On Linux and macOS you also need OpenSSL headers for SFTP (`libssl-dev` on Debian/Ubuntu). S3, WebDAV, FTP and rclone connections need the [`rclone`](https://rclone.org/install/) command. Icons need a [Nerd Font](https://www.nerdfonts.com); set `icons = false` if you don't use one.
+Building needs Rust 1.95 or newer. On Linux and macOS you also need OpenSSL headers for SFTP (`libssl-dev` on Debian/Ubuntu). S3, WebDAV, FTP and rclone connections need the [`rclone`](https://rclone.org/install/) command. Icons need a [Nerd Font](https://www.nerdfonts.com); set `icons = false` if you don't use one.
 
 ## Usage
 

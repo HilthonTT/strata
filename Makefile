@@ -4,6 +4,9 @@ CARGO   ?= cargo
 BIN     := target/release/strata
 PREFIX  ?= $(HOME)/.local
 
+# --all-features turns on vendored-openssl; use the system OpenSSL anyway.
+export OPENSSL_NO_VENDOR ?= 1
+
 .DEFAULT_GOAL := help
 .PHONY: help build release run test lint fmt fmt-check check ci install uninstall man clean fonts media social website website-dev
 

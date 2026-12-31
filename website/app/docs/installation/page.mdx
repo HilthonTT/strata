@@ -5,6 +5,37 @@ export const metadata = {
 
 # Installation
 
+## Prebuilt binaries
+
+Download the archive for your system from the [latest release](https://github.com/HilthonTT/strata/releases/latest):
+
+| System | File ends in |
+| --- | --- |
+| Linux, x86_64 | `x86_64-unknown-linux-gnu.tar.gz` |
+| Linux, ARM64 | `aarch64-unknown-linux-gnu.tar.gz` |
+| macOS, Apple Silicon | `aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `x86_64-apple-darwin.tar.gz` |
+| Windows, x86_64 | `x86_64-pc-windows-msvc.zip` |
+
+The Linux binaries need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). On Linux and macOS, unpack the archive and copy the binary to a folder on your `PATH`:
+
+```sh
+tar -xzf strata-*.tar.gz
+install -Dm755 strata-*/strata ~/.local/bin/strata    # Linux
+sudo install -m 755 strata-*/strata /usr/local/bin/   # macOS
+```
+
+On Windows, extract the zip, move `strata.exe` to a folder of your choice and add that folder to your `Path`.
+
+### Check the download
+
+Each release has a `SHA256SUMS` file. In the folder you downloaded to, run `sha256sum -c --ignore-missing SHA256SUMS` on Linux, or `shasum -a 256 -c --ignore-missing SHA256SUMS` on macOS. On Windows, compare the output of `Get-FileHash` with the file.
+
+The binaries are built by GitHub Actions from the tagged source, but they are not signed by Apple or Microsoft:
+
+- **macOS** blocks a binary downloaded with a browser. Once the checksum matches, allow it with `xattr -d com.apple.quarantine /usr/local/bin/strata`.
+- **Windows** SmartScreen may warn. Once the checksum matches, choose **More info**, then **Run anyway**.
+
 ## With Cargo
 
 You need [Rust](https://rustup.rs) 1.95 or newer.
@@ -29,16 +60,15 @@ Run `make help` to see the other tasks (`make check` runs everything CI runs).
 
 `make install` puts the man page in `~/.local/share/man/man1/`. Otherwise strata prints it: `strata --man > ~/.local/share/man/man1/strata.1`, then `man strata`. It lists every option, key, palette command, file and environment variable.
 
-## Not available yet
+## Packages
 
-There is no tagged release so far, so for now strata is built from source. The first release will come with binaries for Linux (x86_64 and ARM64), macOS (Apple Silicon and Intel) and Windows on the [releases page](https://github.com/HilthonTT/strata/releases), with SHA-256 checksums, and these packages:
+strata is not in any package manager so far, but the recipes are in the repository:
 
 | Source | Command |
 | --- | --- |
 | Homebrew | `brew install --build-from-source ./packaging/homebrew/strata.rb` from a checkout, until a tap exists |
 | Arch Linux (AUR) | `makepkg -si` in `packaging/aur/` |
 | Nix | `nix run github:HilthonTT/strata`, or `nix develop` for a development shell |
-| crates.io | `cargo install strata` (the crate name may change if it is taken) |
 
 ## Recommended extras
 

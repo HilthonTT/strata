@@ -7,9 +7,13 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 env:
   CARGO_TERM_COLOR: always
+  # Without this the .exe needs the Visual C++ runtime installed.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
 
 jobs:
   build:
@@ -19,8 +23,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          # The oldest runners, so the binaries run on older distributions too.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
           - { os: macos-latest, target: aarch64-apple-darwin }
           - { os: macos-15-intel, target: x86_64-apple-darwin }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
@@ -32,7 +37,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
-      - run: cargo build --release --locked --target ${{ matrix.target }}
+      # OpenSSL is built in: users may not have it, or have another version.
+      - run: cargo build --release --locked -p strata --features vendored-openssl --target ${{ matrix.target }}
+
+      - name: Check that nothing but system libraries is needed
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          bin="target/${{ matrix.target }}/release/strata"
+          "$bin" --version
+          if [ "$RUNNER_OS" = macOS ]; then libs=$(otool -L "$bin"); else libs=$(ldd "$bin"); fi
+          echo "$libs"
+          if grep -E 'libssl|libcrypto|/opt/homebrew|/usr/local' <<< "$libs"; then exit 1; fi
 
       - name: Package (unix)
         if: runner.os != 'Windows'
@@ -84,6 +100,10 @@ jobs:
               | sha256sum | sed "s|-\$|source ${GITHUB_REF_NAME}.tar.gz|"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      # Proves the archives were built here: gh attestation verify <file> --repo <repo>
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: strata-*
       - uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
