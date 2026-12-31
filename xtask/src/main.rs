@@ -1,10 +1,13 @@
 //! Development tasks. `cargo xtask media` records the screenshots and GIFs
 //! used by the README and the website, by driving strata inside tmux.
+//! `cargo xtask social` draws the image GitHub shows when the repository is
+//! shared.
 
 mod ansi;
 mod demo;
 mod render;
 mod scenes;
+mod social;
 mod tmux;
 
 use std::path::PathBuf;
@@ -15,9 +18,11 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("media") => media(&args[1..]),
+        Some("social") => social::draw(&workspace_root()),
         Some("gif-frames") => gif_frames(&args[1..]),
         _ => {
             eprintln!("usage: cargo xtask media [--only <scene>] [--font-dir <dir>] [--out <dir>]");
+            eprintln!("       cargo xtask social");
             eprintln!("scenes: {}", scenes::all().iter().map(|s| s.name).collect::<Vec<_>>().join(", "));
             Ok(())
         }

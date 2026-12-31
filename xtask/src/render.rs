@@ -267,7 +267,7 @@ fn dominant_bg(grid: &Grid) -> Rgb {
 }
 
 /// Anti-aliased coverage of a pixel by a rounded rectangle.
-fn rounded_coverage(px: u32, py: u32, x: u32, y: u32, w: u32, h: u32, r: f32) -> f32 {
+pub fn rounded_coverage(px: u32, py: u32, x: u32, y: u32, w: u32, h: u32, r: f32) -> f32 {
     let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
     let (x0, y0, x1, y1) = (x as f32, y as f32, (x + w) as f32, (y + h) as f32);
     if fx < x0 || fy < y0 || fx > x1 || fy > y1 {
@@ -291,7 +291,7 @@ fn circle(img: &mut RgbaImage, cx: f32, cy: f32, r: f32, color: Rgb) {
     }
 }
 
-fn fill(img: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32, color: Rgb) {
+pub fn fill(img: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32, color: Rgb) {
     for py in y..(y + h).min(img.height()) {
         for px in x..(x + w).min(img.width()) {
             img.put_pixel(px, py, rgba(color));
@@ -299,7 +299,7 @@ fn fill(img: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32, color: Rgb) {
     }
 }
 
-fn blend(img: &mut RgbaImage, x: u32, y: u32, color: Rgb, alpha: f32) {
+pub fn blend(img: &mut RgbaImage, x: u32, y: u32, color: Rgb, alpha: f32) {
     if x >= img.width() || y >= img.height() {
         return;
     }
@@ -313,6 +313,6 @@ fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     Rgb(m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
 }
 
-fn rgba(c: Rgb) -> Rgba<u8> {
+pub fn rgba(c: Rgb) -> Rgba<u8> {
     Rgba([c.0, c.1, c.2, 255])
 }

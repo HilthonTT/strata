@@ -5,7 +5,7 @@ BIN     := target/release/strata
 PREFIX  ?= $(HOME)/.local
 
 .DEFAULT_GOAL := help
-.PHONY: help build release run test lint fmt fmt-check check ci install uninstall man clean fonts media website website-dev
+.PHONY: help build release run test lint fmt fmt-check check ci install uninstall man clean fonts media social website website-dev
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-11s\033[0m %s\n", $$1, $$2}'
@@ -56,6 +56,10 @@ fonts: ## Download the font used to record docs media
 media: ## Record the docs screenshots and GIFs (needs tmux)
 	@test -f $(FONT_DIR)/JetBrainsMonoNerdFontMono-Regular.ttf || $(MAKE) fonts
 	$(CARGO) xtask media
+
+social: ## Draw the GitHub social preview (.github/social-preview.png)
+	@test -f $(FONT_DIR)/JetBrainsMonoNerdFontMono-Regular.ttf || $(MAKE) fonts
+	$(CARGO) xtask social
 
 website: ## Build the documentation site into website/out
 	cd website && npm ci && npm run build
