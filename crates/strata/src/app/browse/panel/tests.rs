@@ -6,6 +6,17 @@ fn panel_in(dir: &Path) -> Panel {
     Panel::new(Arc::new(LocalVfs), dir.to_path_buf(), SortOptions::default(), false, None)
 }
 
+/// Waits for a listing that took too long to show at once, as asking git
+/// can on a busy machine.
+fn settle(p: &mut Panel) {
+    let started = std::time::Instant::now();
+    while p.loading {
+        assert!(started.elapsed() < Duration::from_secs(20), "the listing never arrived");
+        p.poll_listing();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn globs() {
     assert!(strata_core::util::glob_match("*.rs", "main.RS"));
@@ -339,22 +350,29 @@ fn gitignored_items_hide_in_lists_trees_and_flat_listings() {
     }
     let names = |p: &Panel| (0..p.len()).map(|r| p.label(p.entry_at(r).unwrap()).into_owned()).collect::<Vec<_>>();
     let mut p = panel_in(root).with_gitignored_hidden(true);
+    settle(&mut p);
     assert_eq!(names(&p), ["src", "readme.md"]);
     p.set_hide_gitignored(false);
     assert_eq!(names(&p), ["src", "target", "notes.log", "readme.md"]);
 
     p.set_hide_gitignored(true);
+    settle(&mut p);
     p.set_tree(true);
+    settle(&mut p);
     p.toggle_expand();
+    settle(&mut p);
     assert_eq!(names(&p), ["src", "src/main.rs", "readme.md"], "ignored children of expanded folders too");
 
     p.set_tree(false);
+    settle(&mut p);
     p.set_flat(Some(Flat {
         title: "flatten".into(),
         source: FlatSource::Walk(Query::files()),
         truncated: false,
         announced: false,
     }));
+    settle(&mut p);
+    assert_eq!(p.len(), 2, "src/main.rs and readme.md");
     assert!(!names(&p).iter().any(|n| n.ends_with(".log") || n.starts_with("target")), "{:?}", names(&p));
 }
 

@@ -3168,6 +3168,7 @@ dependencies = [
  "lzma-rs",
  "md-5",
  "nucleo-matcher",
+ "openssl-sys",
  "regex",
  "ruzstd",
  "serde",

@@ -15,8 +15,9 @@ categories = ["filesystem"]
 [features]
 default = []
 sftp = ["dep:ssh2"]
-# Builds OpenSSL from source, so the binary runs where it is not installed.
-vendored-openssl = ["ssh2?/vendored-openssl"]
+# Builds the OpenSSL ssh2 uses from source, so the binary runs where it is not
+# installed. Does nothing on Windows, where ssh2 uses the system's own crypto.
+vendored-openssl = ["dep:openssl-sys"]
 
 [dependencies]
 anyhow.workspace = true
@@ -41,6 +42,9 @@ ruzstd.workspace = true
 keyring.workspace = true
 regex.workspace = true
 ssh2 = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+openssl-sys = { workspace = true, optional = true, features = ["vendored"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 xattr.workspace = true
