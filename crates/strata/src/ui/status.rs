@@ -8,6 +8,8 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use strata_config::keymap::format_sequence;
 use strata_config::Action;
+use strata_core::ops::TransferMode;
+use strata_core::util::human_size;
 use strata_plugin::Level;
 use unicode_width::UnicodeWidthStr;
 
@@ -86,7 +88,7 @@ pub fn bottom_bar(frame: &mut Frame, app: &App, area: Rect) {
     let (mode, mode_color) = if !app.pending_keys.is_empty() {
         (format!(" {} ", format_sequence(&app.pending_keys)), theme.warning)
     } else if p.visual_anchor.is_some() {
-        (" VISUAL ".into(), theme.palette.purple)
+        (if p.visual_unset { " UNMARK " } else { " VISUAL " }.into(), theme.palette.purple)
     } else if app.focus == Focus::Sidebar && app.view == View::Files {
         (" SIDEBAR ".into(), theme.info)
     } else {
@@ -111,8 +113,15 @@ pub fn bottom_bar(frame: &mut Frame, app: &App, area: Rect) {
         let key = app.plugin_list.sort_of(p.id).unwrap_or(p.sort.key.label());
         let sort = format!("{key}{}", if p.sort.reverse { " ↓" } else { "" });
         if !p.marked.is_empty() {
-            let marked = format!(" {} marked", p.marked.len());
+            let (size, partial) = p.marked_size(|dir| app.dir_size(dir));
+            // Folders count once they are measured (`toggle_dir_sizes`).
+            let marked =
+                format!(" {} marked · {}{} ·", p.marked.len(), human_size(size), if partial { "+" } else { "" });
             spans.push(Span::styled(marked, Style::default().fg(theme.marked).add_modifier(Modifier::BOLD)));
+        }
+        if let Some(clip) = &app.clipboard {
+            let verb = if clip.mode == TransferMode::Move { "cut" } else { "copied" };
+            spans.push(Span::styled(format!(" {} {verb} ·", clip.paths.len()), Style::default().fg(theme.info)));
         }
         let files = format!(
             " {} · panel {}/{} · sort {sort}{}{}",

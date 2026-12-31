@@ -256,3 +256,65 @@ fn renaming_keeps_spaces_and_changes_case_only() {
     assert!(last_message(&app).contains("already exists"));
     assert_eq!(std::fs::read(dir.path().join("notes 2")).unwrap(), b"y");
 }
+
+#[test]
+fn going_to_an_item_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["alpha", "beta", "gamma", "beta2"] {
+        std::fs::write(dir.path().join(name), "").unwrap();
+    }
+    let mut app = test_app(&[dir.path()]);
+    app.dispatch(Action::FindItem);
+    app.on_paste("bet");
+    assert_eq!((hovered(&app).as_str(), app.panel().len()), ("beta", 4));
+    app.submit_input();
+    app.dispatch(Action::FindNext);
+    assert_eq!(hovered(&app), "beta2");
+    assert_eq!(last_message(&app), "match 2 of 2");
+    app.dispatch(Action::Clear);
+    assert!(!app.panel().is_searching());
+
+    app.panel_mut().move_to(0);
+    app.dispatch(Action::FindItem);
+    app.on_paste("gam");
+    assert_eq!(hovered(&app), "gamma");
+    app.on_key(ratatui::crossterm::event::KeyCode::Esc.into());
+    assert_eq!(hovered(&app), "alpha", "esc goes back");
+}
+
+#[test]
+fn tabs_move_and_stay_current() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut app = test_app(&[one.path()]);
+    let first = app.panel().cwd.clone();
+    app.dispatch(Action::NewTab);
+    app.cd(std::fs::canonicalize(two.path()).unwrap());
+    let second = app.panel().cwd.clone();
+    app.dispatch(Action::MoveTabRight);
+    assert_eq!(app.tab, 1, "already the last");
+    app.dispatch(Action::MoveTabLeft);
+    assert_eq!((app.tab, &app.panel().cwd), (0, &second));
+    app.dispatch(Action::NextTab);
+    assert_eq!((app.tab, &app.panel().cwd), (1, &first));
+}
+
+#[test]
+fn git_changes_are_listed_in_the_panel() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let git = std::process::Command::new("git").arg("-C").arg(&root).args(["init", "-q"]).status();
+    if !git.is_ok_and(|s| s.success()) {
+        return;
+    }
+    std::fs::create_dir(root.join("sub")).unwrap();
+    std::fs::write(root.join("sub/new.txt"), "").unwrap();
+    let mut app = test_app(&[&root]);
+    app.dispatch(Action::GitChanges);
+    let started = Instant::now();
+    while app.panel().flat.is_none() || app.panel().loading {
+        assert!(started.elapsed() < Duration::from_secs(20), "never listed: {}", last_message(&app));
+        app.drain_events();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!((app.panel().len(), hovered(&app).as_str()), (1, "new.txt"));
+}

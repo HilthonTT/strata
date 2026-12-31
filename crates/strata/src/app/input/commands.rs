@@ -32,6 +32,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "layout save|load|delete <name>, layout rename <name> <new>, layout list — named sets of tabs and panels",
     ),
     ("find", "find [glob] [--size +100M] [--mtime -7d] [--type f|d|l] [--ext a,b] [--tag t] — list matches below here"),
+    ("changes", "changes — list the files changed in git below this folder"),
     ("flatten", "flatten — list every file below this folder, or go back"),
     ("tree", "tree — show folders as an expandable tree, or go back to the list"),
     ("grid", "grid — show thumbnails of images and videos in a grid, or go back to the list"),
@@ -138,6 +139,7 @@ impl App {
             "layout" | "layouts" => self.layout_command(args),
             "rename-pattern" | "rename-all" | "rp" => self.rename_pattern_command(args),
             "find" => self.find_command(args),
+            "changes" => self.dispatch(Action::GitChanges),
             "flatten" | "flat" => self.toggle_flatten(),
             "tree" => self.dispatch(Action::ToggleTree),
             "grid" | "thumbnails" => self.dispatch(Action::ToggleGrid),
@@ -501,6 +503,11 @@ impl App {
         let value = input.value.trim().to_string();
         match input.purpose {
             InputPurpose::Filter => {}
+            InputPurpose::FindItem { origin } => match self.panel_mut().set_search(&input.value, origin) {
+                Ok(()) if input.value.is_empty() || self.panel().hovered_matches() => {}
+                Ok(()) => self.notify(format!("nothing matches '{}'", input.value), Level::Warn),
+                Err(e) => self.error(e),
+            },
             InputPurpose::Command => self.run_command(&input.value),
             // Spaces at either end can be part of the name.
             InputPurpose::Rename(path) if !value.is_empty() => self.rename(path, &input.value),

@@ -190,10 +190,10 @@ fn visual_mode_marks_a_range() {
         std::fs::write(dir.path().join(n), "").unwrap();
     }
     let mut p = panel_in(dir.path());
-    p.toggle_visual();
+    p.toggle_visual(false);
     p.move_by(2);
     assert_eq!(p.marked.len(), 3);
-    p.toggle_visual();
+    p.toggle_visual(false);
     assert_eq!(p.marked.len(), 3, "leaving visual mode keeps marks");
 }
 
@@ -520,7 +520,7 @@ fn visual_mode_starts_from_the_same_item_after_a_reload() {
         std::fs::write(dir.path().join(n), "").unwrap();
     }
     let mut p = panel_in(dir.path());
-    p.toggle_visual();
+    p.toggle_visual(false);
     p.move_by(1);
     std::fs::write(dir.path().join("a"), "").unwrap();
     p.reload();
@@ -570,7 +570,7 @@ fn visual_mode_adds_to_what_is_marked() {
     let mut p = panel_in(dir.path());
     p.toggle_mark();
     p.move_to(2);
-    p.toggle_visual();
+    p.toggle_visual(false);
     p.move_by(2);
     assert_eq!(p.marked.len(), 4, "a, then c to e");
     p.move_by(-1);
@@ -637,4 +637,53 @@ fn rows_of_a_grid_keep_the_column() {
     p.move_to(1);
     p.move_rows(5);
     assert_eq!(p.cursor, 9, "column 1 of the last row");
+}
+
+#[test]
+fn visual_unset_takes_marks_off_the_range() {
+    let dir = tempfile::tempdir().unwrap();
+    for n in ["a", "b", "c", "d"] {
+        std::fs::write(dir.path().join(n), "").unwrap();
+    }
+    let mut p = panel_in(dir.path());
+    p.mark_all();
+    p.toggle_visual(true);
+    p.move_by(2);
+    assert_eq!(p.marked.len(), 1);
+    p.move_by(-1);
+    assert_eq!(p.marked.len(), 2, "c is marked again");
+}
+
+#[test]
+fn searching_moves_between_matches_and_hides_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    for n in ["a.txt", "b.md", "c.txt", "d.md"] {
+        std::fs::write(dir.path().join(n), "").unwrap();
+    }
+    let mut p = panel_in(dir.path());
+    p.move_to(1);
+    p.set_search(".txt", 1).unwrap();
+    assert_eq!((p.cursor, p.len()), (2, 4), "the first match from where the search began");
+    assert_eq!(p.search_positions(2), [1, 2, 3, 4]);
+    assert_eq!(p.next_match(true), Some((1, 2)));
+    assert_eq!(p.cursor, 0, "wraps around");
+    assert_eq!(p.next_match(false), Some((2, 2)));
+    p.set_search("nothing", 1).unwrap();
+    assert_eq!(p.cursor, 1, "without a match the cursor goes back");
+    assert_eq!(p.next_match(true), None);
+    assert!(p.set_search("re:(", 1).is_err());
+}
+
+#[test]
+fn marked_sizes_count_nested_items_once() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    std::fs::write(dir.path().join("sub/x"), "12345").unwrap();
+    std::fs::write(dir.path().join("y"), "123").unwrap();
+    let mut p = panel_in(dir.path());
+    p.set_tree(true);
+    assert!(p.toggle_expand());
+    p.mark_all();
+    assert_eq!(p.marked_size(|_| None), (3, true), "sub is not measured");
+    assert_eq!(p.marked_size(|_| Some(5)), (8, false));
 }

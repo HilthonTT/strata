@@ -68,6 +68,28 @@ pub fn status(dir: &Path) -> Option<GitStatus> {
     Some(parse(&root, &out))
 }
 
+/// Every changed file below `dir` that still exists, in git's order:
+/// modified, staged, renamed, conflicted and untracked ones. `None` when
+/// `dir` is not in a repository or git is not installed.
+pub fn changed_files(dir: &Path) -> Option<Vec<PathBuf>> {
+    let root = repo_root(dir)?;
+    let out = git(dir, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."])?;
+    let mut files = Vec::new();
+    let mut records = out.split(|b| *b == 0).filter(|r| !r.is_empty());
+    while let Some(record) = records.next() {
+        let Some((state, name)) = record.split_at_checked(3) else { continue };
+        // The old path of a rename or copy follows in its own record.
+        if state[..2].iter().any(|s| matches!(s, b'R' | b'C')) {
+            records.next();
+        }
+        let path = root.join(String::from_utf8_lossy(name).trim_end_matches('/'));
+        if path.symlink_metadata().is_ok() {
+            files.push(path);
+        }
+    }
+    Some(files)
+}
+
 fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new("git")
         .arg("-C")
@@ -398,6 +420,41 @@ mod tests {
         let root = s.root.clone();
         assert_eq!(s.get(&root.join("new.txt")), Some(GitState::Untracked));
         assert!(status(&std::env::temp_dir().join("definitely-not-a-repo-xyz")).is_none());
+    }
+
+    #[test]
+    fn lists_changed_files_below_a_folder() {
+        if !crate::nas::which("git") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let run = |args: &[&str]| {
+            let identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+            assert!(Command::new("git").arg("-C").arg(root).args(identity).args(args).status().unwrap().success());
+        };
+        run(&["init", "-q"]);
+        std::fs::create_dir_all(root.join("src/new")).unwrap();
+        for name in ["top", "src/kept", "src/edited", "src/gone", "src/old"] {
+            std::fs::write(root.join(name), format!("contents of {name}")).unwrap();
+        }
+        run(&["add", "."]);
+        run(&["commit", "-qm", "one"]);
+        std::fs::write(root.join("top"), "changed").unwrap();
+        std::fs::write(root.join("src/edited"), "changed").unwrap();
+        std::fs::remove_file(root.join("src/gone")).unwrap();
+        run(&["mv", "src/old", "src/renamed"]);
+        std::fs::write(root.join("src/new/file"), "").unwrap();
+
+        let names = |below: &str| {
+            let files = changed_files(&root.join(below)).unwrap();
+            let mut names: Vec<_> =
+                files.iter().map(|f| f.file_name().unwrap().to_string_lossy().into_owned()).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names("src"), ["edited", "file", "renamed"]);
+        assert_eq!(names(""), ["edited", "file", "renamed", "top"]);
     }
 
     #[test]

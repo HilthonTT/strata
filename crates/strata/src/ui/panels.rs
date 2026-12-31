@@ -1,6 +1,9 @@
 //! File panels: a filter line, a highlighted cursor row, icons, git markers
 //! and a mode/position footer on the border.
 
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
 use chrono::{DateTime, Local};
 use ratatui::layout::{Constraint, Layout, Rect, Size};
 use ratatui::style::{Color, Modifier, Style};
@@ -10,7 +13,9 @@ use ratatui::Frame;
 use ratatui_image::Image;
 use strata_config::{Action, Theme};
 use strata_core::git::GitState;
+use strata_core::ops::TransferMode;
 use strata_core::util::{human_size, permissions_string};
+use strata_core::vfs::same_vfs;
 use strata_core::EntryKind;
 use unicode_width::UnicodeWidthStr;
 
@@ -164,10 +169,17 @@ fn draw_panel(frame: &mut Frame, app: &mut App, index: usize, area: Rect) -> Cru
     // A filtered tree lists matches by their relative path instead.
     let nested = panel.is_tree() && panel.filter.is_empty();
 
+    // What is on strata's clipboard shows it: `+` copied, `-` cut.
+    let clipboard = app.clipboard.as_ref().filter(|c| same_vfs(&c.vfs, &panel.vfs));
+    let yanked: HashSet<&Path> = clipboard.iter().flat_map(|c| c.paths.iter().map(PathBuf::as_path)).collect();
+    let cut = clipboard.is_some_and(|c| c.mode == TransferMode::Move);
+
     let lines: Vec<Line> = (panel.offset..(panel.offset + list.height as usize).min(panel.len()))
         .map(|row| {
             let entry = panel.entry_at(row).expect("row in range");
-            let positions = &panel.visible[row].1;
+            let found = panel.search_positions(row);
+            let positions = if found.is_empty() { &panel.visible[row].1 } else { &found };
+            let on_clipboard = yanked.contains(entry.path.as_path());
             let is_cursor = row == panel.cursor;
             let marked = panel.is_marked(entry);
             let git = app.git_state(&panel.cwd, &entry.path);
@@ -182,9 +194,20 @@ fn draw_panel(frame: &mut Frame, app: &mut App, index: usize, area: Rect) -> Cru
             if is_cursor {
                 name_style = name_style.add_modifier(Modifier::BOLD);
             }
+            if on_clipboard && cut {
+                name_style = name_style.add_modifier(Modifier::DIM);
+            }
 
             let cursor_style = Style::default().fg(if focused { theme.palette.accent } else { theme.muted });
-            let mut spans = vec![Span::styled(if is_cursor { "▌ " } else { "  " }, cursor_style)];
+            let (sign, sign_color) = match (on_clipboard, cut) {
+                (true, true) => ("-", theme.error),
+                (true, false) => ("+", theme.success),
+                (false, _) => (" ", theme.muted),
+            };
+            let mut spans = vec![
+                Span::styled(if is_cursor { "▌" } else { " " }, cursor_style),
+                Span::styled(sign, Style::default().fg(sign_color)),
+            ];
             if checkbox_w > 0 {
                 let (glyph, color) = if marked { ("\u{f0132} ", theme.marked) } else { ("\u{f0131} ", theme.muted) };
                 spans.push(Span::styled(glyph, Style::default().fg(color)));

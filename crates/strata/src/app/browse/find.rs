@@ -10,6 +10,7 @@ use strata_plugin::{Level, PluginValue};
 use crate::app::browse::panel::{Flat, FlatSource};
 use crate::app::input::overlay::{InputPurpose, InputState, Overlay};
 use crate::app::App;
+use crate::event::AppEvent;
 
 pub const FIND_USAGE: &str = "find [glob…] [--size +100M|-1K] [--mtime -7d|+1y] [--type f|d|l] [--ext a,b] \
                               [--tag t] [--depth n] [--empty] [--all]";
@@ -52,6 +53,45 @@ impl App {
             return self.notify("flattening works on local folders", Level::Warn);
         }
         self.show_flat("flatten".into(), FlatSource::Walk(Query::files()));
+    }
+
+    /// Asks for part of a name and moves to the items matching it.
+    pub(crate) fn find_item_prompt(&mut self) {
+        let origin = self.panel().cursor;
+        self.overlay = Some(Overlay::Input(InputState::new("Go to item", "", InputPurpose::FindItem { origin })));
+    }
+
+    /// Moves to the next or previous item matching the last `find_item`.
+    pub(crate) fn find_again(&mut self, forward: bool) {
+        if !self.panel().is_searching() {
+            return self.find_item_prompt();
+        }
+        match self.panel_mut().next_match(forward) {
+            Some((n, total)) => self.info(format!("match {n} of {total}")),
+            None => self.notify("no matches", Level::Warn),
+        }
+    }
+
+    /// Lists the files changed in git below the focused folder.
+    pub(crate) fn list_git_changes(&mut self) {
+        if !self.panel().vfs.is_local() {
+            return self.notify("git works on local folders", Level::Warn);
+        }
+        let (id, cwd, tx) = (self.panel().id, self.panel().cwd.clone(), self.tx.clone());
+        std::thread::spawn(move || {
+            let files = strata_core::git::changed_files(&cwd);
+            let _ = tx.send(AppEvent::Then(Box::new(move |app: &mut App| {
+                // The user may have moved on while git was running.
+                if app.panel().id != id || app.panel().cwd != cwd {
+                    return;
+                }
+                match files {
+                    None => app.notify("not inside a git repository", Level::Warn),
+                    Some(files) if files.is_empty() => app.info("nothing changed in git here"),
+                    Some(files) => app.show_paths("git changes".into(), files),
+                }
+            })));
+        });
     }
 
     /// Shows `paths` as a flat listing (plugins, tags).

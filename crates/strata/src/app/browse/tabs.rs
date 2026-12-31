@@ -56,6 +56,15 @@ impl App {
         self.after_tab_switch();
     }
 
+    /// Swaps the current tab with its neighbour; it stays the current one.
+    pub(crate) fn move_tab(&mut self, delta: isize) {
+        let Some(to) = self.tab.checked_add_signed(delta).filter(|&to| to < self.tabs.len()) else {
+            return;
+        };
+        self.tabs.swap(self.tab, to);
+        self.tab = to;
+    }
+
     pub(crate) fn cycle_tab(&mut self, delta: isize) {
         let n = self.tabs.len() as isize;
         self.switch_tab((self.tab as isize + delta).rem_euclid(n) as usize, false);

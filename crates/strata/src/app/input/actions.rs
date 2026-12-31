@@ -1,6 +1,6 @@
 //! Built-in actions triggered by key bindings.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use strata_core::ops::{self, Conflict, CopyOptions, Transfer, TransferLog, Trans
 use strata_core::sort::SortKey;
 use strata_core::throttle;
 use strata_core::util::{human_size, posix};
-use strata_core::VfsRef;
+use strata_core::{Entry, EntryKind, VfsRef};
 use strata_plugin::{Level, PluginValue};
 
 use crate::app::browse::sidebar::SidebarItem;
@@ -186,6 +186,8 @@ impl App {
             CloseTab => self.close_tab(),
             NextTab => self.cycle_tab(1),
             PrevTab => self.cycle_tab(-1),
+            MoveTabLeft => self.move_tab(-1),
+            MoveTabRight => self.move_tab(1),
             Undo => self.undo(),
             Redo => self.redo(),
             PreviewDown => self.scroll_preview(self.half_preview()),
@@ -220,7 +222,7 @@ impl App {
             InvertSelection => self.panel_mut().invert_marks(),
             Clear => {
                 let p = self.panel_mut();
-                if !p.clear_marks() {
+                if !p.clear_marks() && !p.clear_search() {
                     if !p.filter.is_empty() {
                         p.set_filter("");
                     } else if p.flat.is_some() {
@@ -228,7 +230,8 @@ impl App {
                     }
                 }
             }
-            VisualMode => self.panel_mut().toggle_visual(),
+            VisualMode => self.panel_mut().toggle_visual(false),
+            VisualUnset => self.panel_mut().toggle_visual(true),
             SelectDown | SelectUp => {
                 let p = self.panel_mut();
                 p.toggle_mark();
@@ -275,6 +278,19 @@ impl App {
             NewFile => self.overlay = Some(Overlay::Input(InputState::new("New file", "", InputPurpose::NewFile))),
             NewDir => self.overlay = Some(Overlay::Input(InputState::new("New directory", "", InputPurpose::NewDir))),
             CopyPath => self.copy_path(),
+            CopyName => self.copy_names(|e| e.name.clone()),
+            CopyStem => self.copy_names(|e| match e.kind {
+                EntryKind::Dir => e.name.clone(),
+                _ => Path::new(&e.name).file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+            }),
+            ClearClipboard => match self.clipboard.take() {
+                Some(clip) => self.info(format!("forgot {} item(s)", clip.paths.len())),
+                None => self.info("the clipboard is empty"),
+            },
+            FindItem => self.find_item_prompt(),
+            FindNext => self.find_again(true),
+            FindPrev => self.find_again(false),
+            GitChanges => self.list_git_changes(),
             Filter => {
                 let current = self.panel().filter.clone();
                 let prompt = "Filter (fuzzy · *.{jpg,png} glob · re: regex)";
@@ -778,6 +794,17 @@ impl App {
         }
         self.set_clipboard(&paths.join("\n"));
         self.info(format!("copied {} path(s) to the clipboard", paths.len()));
+    }
+
+    /// Copies the targets' names, one per line, to the system clipboard.
+    fn copy_names(&mut self, name: impl Fn(&Entry) -> String) {
+        let names: Vec<String> = self.panel().targets_in_order().iter().map(name).collect();
+        match names.as_slice() {
+            [] => return,
+            [one] => self.info(format!("copied {one}")),
+            many => self.info(format!("copied {} names", many.len())),
+        }
+        self.set_clipboard(&names.join("\n"));
     }
 
     fn start_find(&mut self) {

@@ -15,6 +15,11 @@ pub enum InputPurpose {
     NewDir,
     /// Live filter of the focused panel.
     Filter,
+    /// Moves to matching items as it is typed; `origin` is the row the
+    /// cursor was on.
+    FindItem {
+        origin: usize,
+    },
     Command,
     Plugin(usize),
     /// Password for an SFTP, S3, WebDAV or FTP connection.

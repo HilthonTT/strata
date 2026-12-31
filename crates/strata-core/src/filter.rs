@@ -39,6 +39,15 @@ impl Matcher {
         Self::parse_with(query, true)
     }
 
+    /// A `find_item` query: plain text is found anywhere in the name, with
+    /// smart case.
+    pub fn parse_search(query: &str) -> Result<Self, String> {
+        if query.starts_with("re:") || query.starts_with("g:") || looks_like_glob(query) {
+            return Self::parse(query);
+        }
+        Self::parse(&format!("re:{}", regex::escape(query)))
+    }
+
     fn parse_with(query: &str, plain_is_glob: bool) -> Result<Self, String> {
         if let Some(pattern) = query.strip_prefix("re:") {
             let smart_case = !pattern.chars().any(char::is_uppercase);
@@ -219,6 +228,19 @@ mod tests {
         assert_eq!(m[0].positions, [3, 4], "positions count characters");
         let err = Matcher::parse("re:(unclosed").unwrap_err();
         assert!(err.starts_with("bad regex"), "{err}");
+    }
+
+    #[test]
+    fn searches_find_plain_text_anywhere() {
+        let search = |q: &str| {
+            let m = Matcher::parse_search(q).unwrap();
+            m.filter(&mut Fuzzy::default(), NAMES).into_iter().map(|m| NAMES[m.index]).collect::<Vec<_>>()
+        };
+        assert_eq!(search("oto.").len(), 2, "a dot is a dot, not any character");
+        assert_eq!(search("Photo"), ["Photo.PNG"], "smart case");
+        assert!(search("ntxt").is_empty(), "not fuzzy");
+        assert_eq!(search("[draft"), ["[draft] plan.md"]);
+        assert_eq!(search("*.txt"), ["notes.txt"]);
     }
 
     #[test]

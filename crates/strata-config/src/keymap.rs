@@ -56,6 +56,8 @@ actions! {
     CloseTab => "close_tab", "Close the current tab";
     NextTab => "next_tab", "Go to the next tab";
     PrevTab => "prev_tab", "Go to the previous tab";
+    MoveTabLeft => "move_tab_left", "Move the tab to the left";
+    MoveTabRight => "move_tab_right", "Move the tab to the right";
     ClosePanel => "close_panel", "Close the focused panel";
     FocusSidebar => "focus_sidebar", "Focus the sidebar";
     FocusPanels => "focus_panels", "Focus the file panels";
@@ -64,11 +66,13 @@ actions! {
     InvertSelection => "invert_selection", "Invert marks";
     Clear => "clear", "Clear marks, filter and pending keys";
     VisualMode => "visual_mode", "Range-select with movement";
+    VisualUnset => "visual_unset", "Range-unmark with movement";
     SelectDown => "select_down", "Mark item and move down";
     SelectUp => "select_up", "Mark item and move up";
     Copy => "copy", "Copy marked items to the clipboard";
     Cut => "cut", "Cut marked items to the clipboard";
     Paste => "paste", "Paste the clipboard here";
+    ClearClipboard => "clear_clipboard", "Forget what was copied or cut";
     CopyToOther => "copy_to_other", "Copy marked items to the next panel";
     MoveToOther => "move_to_other", "Move marked items to the next panel";
     Delete => "delete", "Move marked items to the trash";
@@ -88,14 +92,20 @@ actions! {
     OpenTrash => "open_trash", "Browse the trash";
     CopyPath => "copy_path", "Copy path to the system clipboard";
     CopyCwd => "copy_cwd", "Copy the current directory's path";
+    CopyName => "copy_name", "Copy the name to the system clipboard";
+    CopyStem => "copy_stem", "Copy the name without its extension";
     CancelJob => "cancel_job", "Cancel the latest running job";
     PauseJob => "pause_job", "Pause / resume the latest running job";
     RetryJob => "retry_job", "Resume the latest failed or cancelled copy";
     RetryAsRoot => "retry_as_root", "Retry an operation refused for lack of permission as root";
     Filter => "filter", "Filter the current directory";
+    FindItem => "find_item", "Move to an item by typing part of its name";
+    FindNext => "find_next", "Next item matching find_item";
+    FindPrev => "find_prev", "Previous item matching find_item";
     FuzzyFind => "fuzzy_find", "Fuzzy-find files recursively";
     Jump => "jump", "Jump to a frequently visited folder";
     FindPrompt => "find_prompt", "Find files by name, size, age, type or tag";
+    GitChanges => "git_changes", "List the files changed in git below this folder";
     Flatten => "flatten", "List every file below this folder / back";
     ToggleTree => "toggle_tree", "Tree view: expand folders in place";
     ToggleGrid => "toggle_grid", "Grid view: thumbnails of images and videos";
@@ -159,14 +169,18 @@ impl Action {
         match self {
             Up | Down | Top | Bottom | PageUp | PageDown | HalfPageUp | HalfPageDown | Parent | Open | Left | Right
             | Back | Forward | History | Home | Root | Jump => "Navigate",
-            ToggleSelect | SelectAll | InvertSelection | Clear | VisualMode | SelectDown | SelectUp => "Select",
-            Copy | Cut | Paste | CopyToOther | MoveToOther | Delete | DeletePermanent | Rename | BulkRename
-            | RenamePattern | NewFile | NewDir | Duplicate | PasteSymlink | PasteRelativeSymlink | PasteHardlink
-            | Chmod | Compare | Checksum | OpenTrash | CopyPath | CopyCwd | TagMenu | GitMenu | Undo | Redo | Edit
-            | EditDir | OpenWith => "Files",
-            Filter | FuzzyFind | FindPrompt | Flatten | ContentSearch => "Search",
-            NextPanel | PrevPanel | NewPanel | ClosePanel | NewTab | CloseTab | NextTab | PrevTab | FocusSidebar
-            | FocusPanels => "Panels & tabs",
+            ToggleSelect | SelectAll | InvertSelection | Clear | VisualMode | VisualUnset | SelectDown | SelectUp => {
+                "Select"
+            }
+            Copy | Cut | Paste | ClearClipboard | CopyToOther | MoveToOther | Delete | DeletePermanent | Rename
+            | BulkRename | RenamePattern | NewFile | NewDir | Duplicate | PasteSymlink | PasteRelativeSymlink
+            | PasteHardlink | Chmod | Compare | Checksum | OpenTrash | CopyPath | CopyCwd | CopyName | CopyStem
+            | TagMenu | GitMenu | Undo | Redo | Edit | EditDir | OpenWith => "Files",
+            Filter | FindItem | FindNext | FindPrev | FuzzyFind | FindPrompt | GitChanges | Flatten | ContentSearch => {
+                "Search"
+            }
+            NextPanel | PrevPanel | NewPanel | ClosePanel | NewTab | CloseTab | NextTab | PrevTab | MoveTabLeft
+            | MoveTabRight | FocusSidebar | FocusPanels => "Panels & tabs",
             PreviewDown | PreviewUp | PreviewFind | PreviewNext | PreviewPrev | TogglePreview => "Preview",
             ToggleTree | ToggleGrid | CollapseAll | ToggleHidden | ToggleGitignored | ToggleSidebar | ToggleFooter
             | CycleSort | SortMenu | ReverseSort | ToggleDirSizes | Refresh | ViewFiles | ViewDashboard
@@ -396,6 +410,12 @@ const COMMON: &[(&str, &str)] = &[
     ("backtab", "prev_panel"),
     ("esc", "clear"),
     ("v", "visual_mode"),
+    ("V", "visual_unset"),
+    ("-", "find_item"),
+    ("]", "find_next"),
+    ("[", "find_prev"),
+    ("{", "move_tab_left"),
+    ("}", "move_tab_right"),
     ("J", "select_down"),
     ("K", "select_up"),
     ("/", "filter"),
@@ -481,6 +501,10 @@ const VIM: &[(&str, &str)] = &[
     ("A", "new_dir"),
     ("y p", "copy_path"),
     ("y d", "copy_cwd"),
+    ("y n", "copy_name"),
+    ("y s", "copy_stem"),
+    ("y u", "clear_clipboard"),
+    ("g m", "git_changes"),
     ("ctrl+x", "cancel_job"),
     ("f", "fuzzy_find"),
     ("w", "toggle_preview"),
@@ -544,6 +568,9 @@ const STANDARD: &[(&str, &str)] = &[
     ("ctrl+e", ":extract"),
     ("ctrl+p", "copy_path"),
     ("c", "copy_cwd"),
+    ("alt+y", "copy_name"),
+    ("alt+u", "clear_clipboard"),
+    ("alt+x", "git_changes"),
     ("A", "select_all"),
     ("space", "toggle_select"),
     ("ctrl+f", "fuzzy_find"),
@@ -755,6 +782,24 @@ mod tests {
         assert_eq!(map.lookup(&[key("Q")]), Lookup::Exact(Binding::Action(Action::QuitCd)));
         // No multi-key sequences, so nothing waits for a second key.
         assert_eq!(map.lookup(&[key("g")]), Lookup::None);
+    }
+
+    #[test]
+    fn presets_leave_the_official_plugins_their_keys() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+        let mut checked = 0;
+        for file in std::fs::read_dir(dir).unwrap() {
+            let lua = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            for keys in lua.split("strata.map(\"").skip(1).filter_map(|rest| rest.split('"').next()) {
+                let seq = parse_sequence(keys).unwrap();
+                for preset in [KeymapPreset::Vim, KeymapPreset::Default] {
+                    let bound = Keymap::preset(preset).bindings.get(&seq).cloned();
+                    assert_eq!(bound, None, "a plugin maps {keys}, hiding the {preset:?} binding");
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
     }
 
     #[test]

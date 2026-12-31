@@ -15,6 +15,7 @@ use strata_core::search::Fuzzy;
 use strata_core::sort::{sort_entries, SortKey, SortOptions};
 use strata_core::{Entry, EntryKind, VfsRef};
 
+mod search;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -109,6 +110,10 @@ pub struct Panel {
     anchor_path: Option<PathBuf>,
     /// What was marked before visual mode started, kept as the range changes.
     visual_base: HashSet<PathBuf>,
+    /// Visual mode takes marks off the range instead of adding them.
+    pub visual_unset: bool,
+    /// What `find_item` last looked for; its matches are highlighted.
+    search: Option<Matcher>,
     pub error: Option<String>,
     /// Places to go back to, the latest last; kept across filesystems.
     back: Vec<Place>,
@@ -177,6 +182,8 @@ impl Panel {
             visual_anchor: None,
             anchor_path: None,
             visual_base: HashSet::new(),
+            visual_unset: false,
+            search: None,
             error: None,
             back: Vec::new(),
             forward: Vec::new(),
@@ -737,6 +744,7 @@ impl Panel {
 
     fn after_cd(&mut self, previous: Option<&Path>) {
         self.flat = None;
+        self.search = None;
         self.media_dir = false;
         if self.auto_grid {
             self.grid_choice = None;
@@ -946,11 +954,13 @@ impl Panel {
         Ok(n)
     }
 
-    pub fn toggle_visual(&mut self) {
+    /// Starts or ends visual mode, which unmarks the range with `unset`.
+    pub fn toggle_visual(&mut self, unset: bool) {
         if self.visual_anchor.take().is_none() {
             self.visual_anchor = Some(self.cursor);
             self.anchor_path = self.hovered().map(|e| e.path.clone());
             self.visual_base = self.marked.clone();
+            self.visual_unset = unset;
             self.update_visual();
         }
     }
@@ -961,7 +971,14 @@ impl Panel {
         };
         let (lo, hi) = (anchor.min(self.cursor), anchor.max(self.cursor));
         let paths: Vec<PathBuf> = (lo..=hi).filter_map(|r| self.entry_at(r).map(|e| e.path.clone())).collect();
-        self.marked = self.visual_base.iter().cloned().chain(paths).collect();
+        self.marked = self.visual_base.clone();
+        if self.visual_unset {
+            paths.iter().for_each(|p| {
+                self.marked.remove(p);
+            });
+        } else {
+            self.marked.extend(paths);
+        }
     }
 
     /// Marked items, or the hovered one when nothing is marked.
@@ -1006,6 +1023,26 @@ impl Panel {
         let mut v: Vec<Entry> = self.entries.iter().filter(|e| self.marked.contains(&e.path)).cloned().collect();
         v.sort_by(|a, b| a.path.cmp(&b.path));
         v
+    }
+
+    /// Total size of the marked items, and whether it is only a lower bound
+    /// because a folder among them has not been measured (`dir_size`).
+    pub fn marked_size(&self, dir_size: impl Fn(&Path) -> Option<u64>) -> (u64, bool) {
+        let (mut total, mut partial) = (0, false);
+        for e in self.entries.iter().filter(|e| self.marked.contains(&e.path)) {
+            // Counted with the marked folder holding it (trees, flat listings).
+            if e.path.ancestors().skip(1).take_while(|a| *a != self.cwd).any(|a| self.marked.contains(a)) {
+                continue;
+            }
+            match e.kind {
+                EntryKind::Dir => match dir_size(&e.path) {
+                    Some(size) => total += size,
+                    None => partial = true,
+                },
+                _ => total += e.size,
+            }
+        }
+        (total, partial)
     }
 
     pub fn is_marked(&self, entry: &Entry) -> bool {

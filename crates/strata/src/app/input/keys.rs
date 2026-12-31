@@ -6,7 +6,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use strata_config::{Binding, KeyPress, Lookup};
 use strata_core::ops::Conflict;
 
-use crate::app::input::overlay::{Confirm, InputPurpose, Overlay, PickerPurpose};
+use crate::app::input::overlay::{Confirm, InputPurpose, InputState, Overlay, PickerPurpose};
 use crate::app::App;
 
 impl App {
@@ -167,6 +167,13 @@ impl App {
 
     /// Keeps the live filter and the rename preview in sync with what is typed.
     fn sync_typed(&mut self) {
+        if let Some(Overlay::Input(InputState { purpose: InputPurpose::FindItem { origin }, value, .. })) =
+            &self.overlay
+        {
+            // A half-typed regex keeps the last matches.
+            let _ = self.panels[self.active].set_search(value, *origin);
+            return;
+        }
         if let Some(Overlay::Input(input)) = &mut self.overlay {
             if matches!(input.purpose, InputPurpose::RenamePattern(_)) {
                 crate::app::files::rename_pattern::update_preview(input);
@@ -220,6 +227,9 @@ impl App {
         match self.overlay.take() {
             Some(Overlay::Input(input)) => match input.purpose {
                 InputPurpose::Filter => self.panel_mut().set_filter(""),
+                InputPurpose::FindItem { origin } => {
+                    let _ = self.panel_mut().set_search("", origin);
+                }
                 InputPurpose::Plugin(callback) => self.call_plugin(callback, Some(None)),
                 _ => {}
             },
