@@ -148,14 +148,8 @@ impl App {
         }
 
         match action {
-            Up => {
-                let step = self.panel().row_step() as isize;
-                self.panel_mut().move_by(-step);
-            }
-            Down => {
-                let step = self.panel().row_step() as isize;
-                self.panel_mut().move_by(step);
-            }
+            Up => self.panel_mut().move_rows(-1),
+            Down => self.panel_mut().move_rows(1),
             Top => self.panel_mut().move_to(0),
             Bottom => self.panel_mut().move_to(usize::MAX),
             PageUp => self.page(-1.0),
@@ -360,11 +354,11 @@ impl App {
     }
 
     fn page(&mut self, fraction: f64) {
-        let page = match self.config.general.page_size {
-            0 => self.panel().page,
-            rows => rows * self.panel().row_step(),
+        let rows = match self.config.general.page_size {
+            0 => self.panel().page / self.panel().row_step(),
+            rows => rows,
         } as f64;
-        self.panel_mut().move_by((page * fraction).round() as isize);
+        self.panel_mut().move_rows((rows * fraction).round() as isize);
     }
 
     /// Changes the focused panel's directory and returns to the files view.
@@ -395,6 +389,10 @@ impl App {
         };
         let name = name.to_string_lossy().into_owned();
         self.cd(dir.to_path_buf());
+        // Already there, the filter in place could be hiding the file.
+        if !self.panel().filter.is_empty() {
+            self.panel_mut().set_filter("");
+        }
         self.panel_mut().focus_name(&name);
     }
 

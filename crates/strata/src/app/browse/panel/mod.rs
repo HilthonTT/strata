@@ -107,6 +107,8 @@ pub struct Panel {
     pub visual_anchor: Option<usize>,
     /// The item on that row, to find it again when rows change.
     anchor_path: Option<PathBuf>,
+    /// What was marked before visual mode started, kept as the range changes.
+    visual_base: HashSet<PathBuf>,
     pub error: Option<String>,
     /// Places to go back to, the latest last; kept across filesystems.
     back: Vec<Place>,
@@ -174,6 +176,7 @@ impl Panel {
             ignored: HashSet::new(),
             visual_anchor: None,
             anchor_path: None,
+            visual_base: HashSet::new(),
             error: None,
             back: Vec::new(),
             forward: Vec::new(),
@@ -557,6 +560,7 @@ impl Panel {
         }
         let names: HashSet<&PathBuf> = self.entries.iter().map(|e| &e.path).collect();
         self.marked.retain(|p| names.contains(p));
+        self.visual_base.retain(|p| names.contains(p));
         if self.flat.is_none() && !self.tree {
             self.media_dir = crate::app::preview::thumbs::is_media_dir(self.entries.iter().filter(|e| !e.is_hidden()));
         }
@@ -663,12 +667,18 @@ impl Panel {
         if let Some(path) = keep {
             self.focus_path(&path);
         }
+        self.follow_cursor();
     }
 
     /// Changes directory, recording history. Returns false on failure.
     pub fn cd(&mut self, path: PathBuf) -> bool {
         if path == self.cwd {
-            self.reload();
+            // From search results this leads to the folder itself.
+            if self.flat.is_some() {
+                self.set_flat(None);
+            } else {
+                self.reload();
+            }
             return true;
         }
         // Local folders are checked first so a failed cd keeps the listing;
@@ -835,11 +845,34 @@ impl Panel {
         }
         let max = self.visible.len() as isize - 1;
         self.cursor = (self.cursor as isize + delta).clamp(0, max) as usize;
+        self.follow_cursor();
         self.update_visual();
+    }
+
+    /// Moves `delta` rows, staying in the same column of a grid (or on the
+    /// last item, when its row is shorter).
+    pub fn move_rows(&mut self, delta: isize) {
+        let cols = self.row_step();
+        let Some(last) = self.visible.len().checked_sub(1) else {
+            return;
+        };
+        let row = (self.cursor / cols).saturating_add_signed(delta).min(last / cols);
+        self.move_to((row * cols + self.cursor % cols).min(last));
+    }
+
+    /// While a listing is in flight, keeps the cursor on the item it was
+    /// just moved to rather than the one it was on when the listing started.
+    fn follow_cursor(&mut self) {
+        if self.loading {
+            if let Some(name) = self.hovered().map(|e| self.label(e).into_owned()) {
+                self.pending_focus = Some(name);
+            }
+        }
     }
 
     pub fn move_to(&mut self, row: usize) {
         self.cursor = row.min(self.visible.len().saturating_sub(1));
+        self.follow_cursor();
         self.update_visual();
     }
 
@@ -885,11 +918,13 @@ impl Panel {
     }
 
     pub fn mark_all(&mut self) {
+        self.visual_anchor = None;
         let paths: Vec<PathBuf> = (0..self.len()).filter_map(|r| self.entry_at(r).map(|e| e.path.clone())).collect();
         self.marked.extend(paths);
     }
 
     pub fn invert_marks(&mut self) {
+        self.visual_anchor = None;
         let paths: Vec<PathBuf> = (0..self.len()).filter_map(|r| self.entry_at(r).map(|e| e.path.clone())).collect();
         for p in paths {
             if !self.marked.remove(&p) {
@@ -915,6 +950,7 @@ impl Panel {
         if self.visual_anchor.take().is_none() {
             self.visual_anchor = Some(self.cursor);
             self.anchor_path = self.hovered().map(|e| e.path.clone());
+            self.visual_base = self.marked.clone();
             self.update_visual();
         }
     }
@@ -925,7 +961,7 @@ impl Panel {
         };
         let (lo, hi) = (anchor.min(self.cursor), anchor.max(self.cursor));
         let paths: Vec<PathBuf> = (lo..=hi).filter_map(|r| self.entry_at(r).map(|e| e.path.clone())).collect();
-        self.marked = paths.into_iter().collect();
+        self.marked = self.visual_base.iter().cloned().chain(paths).collect();
     }
 
     /// Marked items, or the hovered one when nothing is marked.

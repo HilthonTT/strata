@@ -560,3 +560,81 @@ fn marks_outside_the_filter_count_in_order_too() {
     assert_eq!(p.targets().len(), 3);
     assert_eq!(names, ["b", "c", "a"]);
 }
+
+#[test]
+fn visual_mode_adds_to_what_is_marked() {
+    let dir = tempfile::tempdir().unwrap();
+    for n in ["a", "b", "c", "d", "e"] {
+        std::fs::write(dir.path().join(n), "").unwrap();
+    }
+    let mut p = panel_in(dir.path());
+    p.toggle_mark();
+    p.move_to(2);
+    p.toggle_visual();
+    p.move_by(2);
+    assert_eq!(p.marked.len(), 4, "a, then c to e");
+    p.move_by(-1);
+    assert_eq!(p.marked.len(), 3, "the range shrinks, a stays");
+    p.mark_all();
+    p.move_by(1);
+    assert_eq!(p.marked.len(), 5, "marking everything ends the range");
+}
+
+#[test]
+fn moving_during_a_background_listing_is_not_undone_by_it() {
+    let dir = tempfile::tempdir().unwrap();
+    for n in ["a", "b", "c"] {
+        std::fs::write(dir.path().join(n), "").unwrap();
+    }
+    let (tx, rx) = mpsc::channel();
+    let mut p = Panel::new(Arc::new(LocalVfs), dir.path().into(), SortOptions::default(), false, Some(tx));
+    p.set_flat(Some(Flat {
+        title: "all".into(),
+        source: FlatSource::Walk(Query::files()),
+        truncated: false,
+        announced: false,
+    }));
+    assert!(p.apply_listing(rx.recv().unwrap()));
+    p.reload();
+    p.move_by(2);
+    assert!(p.loading);
+    assert!(p.apply_listing(rx.recv().unwrap()));
+    assert_eq!(p.hovered().unwrap().name, "c");
+}
+
+#[test]
+fn going_to_the_folder_itself_leaves_search_results() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    std::fs::write(dir.path().join("sub/x"), "").unwrap();
+    let mut p = panel_in(dir.path());
+    p.set_flat(Some(Flat {
+        title: "picked".into(),
+        source: FlatSource::Paths(vec![dir.path().join("sub/x")]),
+        truncated: false,
+        announced: false,
+    }));
+    assert!(p.cd(dir.path().to_path_buf()));
+    assert!(p.flat.is_none());
+    assert_eq!(p.hovered().unwrap().name, "sub");
+}
+
+#[test]
+fn rows_of_a_grid_keep_the_column() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..10 {
+        std::fs::write(dir.path().join(format!("{i:02}.jpg")), "").unwrap();
+    }
+    let mut p = panel_in(dir.path()).with_auto_grid(true);
+    p.scroll_grid_into_view(4, 2);
+    p.move_to(2);
+    p.move_rows(-1);
+    assert_eq!(p.cursor, 2, "already on the first row");
+    p.move_rows(1);
+    assert_eq!(p.cursor, 6);
+    p.move_rows(1);
+    assert_eq!(p.cursor, 9, "the last row is shorter");
+    p.move_to(1);
+    p.move_rows(5);
+    assert_eq!(p.cursor, 9, "column 1 of the last row");
+}

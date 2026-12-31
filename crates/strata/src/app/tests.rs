@@ -205,3 +205,54 @@ fn date_formats_are_checked() {
     assert!(is_valid_date_format("%Y-%m-%d %H:%M"));
     assert!(!is_valid_date_format("%Q"));
 }
+
+fn type_name(app: &mut App, name: &str) {
+    match &mut app.overlay {
+        Some(Overlay::Input(input)) => input.set(name.into()),
+        _ => panic!("no prompt is open"),
+    }
+    app.submit_input();
+}
+
+#[test]
+fn new_items_are_shown_despite_a_filter() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("one"), "").unwrap();
+    let mut app = test_app(&[dir.path()]);
+    app.panel_mut().set_filter("one");
+    app.dispatch(Action::NewFile);
+    type_name(&mut app, "zebra");
+    assert_eq!((hovered(&app).as_str(), app.panel().filter.as_str()), ("zebra", ""));
+
+    app.dispatch(Action::NewFile);
+    type_name(&mut app, ".env");
+    assert!(dir.path().join(".env").exists());
+    assert!(last_message(&app).contains("hidden file"), "{}", last_message(&app));
+
+    app.panel_mut().set_filter("zebra");
+    app.reveal(dir.path().join("one"));
+    assert_eq!(hovered(&app), "one");
+}
+
+// Windows drops spaces at the end of names.
+#[cfg(not(windows))]
+#[test]
+fn renaming_keeps_spaces_and_changes_case_only() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes "), "x").unwrap();
+    let mut app = test_app(&[dir.path()]);
+    app.dispatch(Action::Rename);
+    app.submit_input();
+    assert!(dir.path().join("notes ").exists(), "enter without typing renames nothing");
+
+    app.dispatch(Action::Rename);
+    type_name(&mut app, "NOTES ");
+    assert_eq!(hovered(&app), "NOTES ", "{}", last_message(&app));
+
+    std::fs::write(dir.path().join("notes 2"), "y").unwrap();
+    app.panel_mut().reload();
+    app.dispatch(Action::Rename);
+    type_name(&mut app, "notes 2");
+    assert!(last_message(&app).contains("already exists"));
+    assert_eq!(std::fs::read(dir.path().join("notes 2")).unwrap(), b"y");
+}

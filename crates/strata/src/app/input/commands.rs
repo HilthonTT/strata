@@ -169,6 +169,7 @@ impl App {
             "sync" => self.sync_command(args),
             "paste" => match args {
                 "" => self.dispatch(Action::Paste),
+                "--verify" | "-v" if !self.ensure_writable() => {}
                 "--verify" | "-v" => self.paste_with(CopyOptions { verify: true, ..Default::default() }),
                 _ => self.error("usage: paste [--verify]"),
             },
@@ -406,7 +407,7 @@ impl App {
         self.run_io(&vfs.clone(), work, move |app, result| match result {
             Ok(created) => {
                 app.panel_mut().reload();
-                app.panel_mut().focus_path(&first_path);
+                app.show_new_item(&first_path);
                 let data = strata_plugin::PluginValue::map([
                     ("path", strata_plugin::PluginValue::str(path.to_string_lossy())),
                     ("dir", strata_plugin::PluginValue::Bool(dir)),
@@ -441,7 +442,16 @@ impl App {
         let work = {
             let (vfs, from, to, new_name) = (vfs.clone(), from.clone(), to.clone(), new_name.clone());
             move || {
-                if vfs.exists(&to) {
+                // Where case is ignored, `Notes` "exists" while renaming `notes`.
+                let recased = from.file_name().is_some_and(|n| {
+                    let old = n.to_string_lossy();
+                    old != new_name.as_str() && old.to_lowercase() == new_name.to_lowercase()
+                });
+                let taken = match recased {
+                    true => vfs.read_dir(&dir)?.iter().any(|e| e.name == new_name),
+                    false => vfs.exists(&to),
+                };
+                if taken {
                     anyhow::bail!("'{new_name}' already exists");
                 }
                 vfs.rename(&from, &to)
@@ -454,7 +464,7 @@ impl App {
                 }
                 app.emit_rename_event(&from, &to);
                 app.panel_mut().reload();
-                app.panel_mut().focus_path(&to);
+                app.show_new_item(&to);
                 app.push_undo(
                     format!("rename to {new_name}"),
                     vec![crate::app::files::undo::UndoOp::Rename { vfs, from, to }],
@@ -462,6 +472,26 @@ impl App {
             }
             Err(e) => app.error(format!("{e:#}")),
         });
+    }
+
+    /// Puts the cursor on an item just created or renamed. A filter hiding
+    /// it is cleared; if it is a hidden file, the status line says so.
+    fn show_new_item(&mut self, path: &std::path::Path) {
+        let p = self.panel_mut();
+        p.focus_path(path);
+        if p.loading || p.hovered().is_some_and(|e| e.path == path) {
+            return;
+        }
+        if !p.filter.is_empty() {
+            p.set_filter("");
+            p.focus_path(path);
+        }
+        let listed_hidden = !p.show_hidden && p.entries().iter().any(|e| e.path == path && e.is_hidden());
+        if listed_hidden {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let key = self.keymap.keys_for(Action::ToggleHidden).unwrap_or_else(|| ":set hidden".into());
+            self.info(format!("'{name}' is a hidden file: {key} shows them"));
+        }
     }
 
     pub(crate) fn submit_input(&mut self) {
@@ -472,7 +502,8 @@ impl App {
         match input.purpose {
             InputPurpose::Filter => {}
             InputPurpose::Command => self.run_command(&input.value),
-            InputPurpose::Rename(path) if !value.is_empty() => self.rename(path, &value),
+            // Spaces at either end can be part of the name.
+            InputPurpose::Rename(path) if !value.is_empty() => self.rename(path, &input.value),
             InputPurpose::NewFile if !value.is_empty() => {
                 self.create(value.trim_end_matches('/'), value.ends_with('/'))
             }

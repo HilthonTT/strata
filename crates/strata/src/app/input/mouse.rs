@@ -221,10 +221,10 @@ impl App {
         let rect = self.layout.panels[i];
         let row = self.item_at(i, x, y);
         // A notch of the wheel moves a row of tiles in a grid.
-        let step = if self.panels[i].is_grid() { self.panels[i].row_step() as isize } else { 3 };
+        let step = if self.panels[i].is_grid() { 1 } else { 3 };
         match mouse.kind {
-            MouseEventKind::ScrollDown => self.panels[i].move_by(step),
-            MouseEventKind::ScrollUp => self.panels[i].move_by(-step),
+            MouseEventKind::ScrollDown => self.panels[i].move_rows(step),
+            MouseEventKind::ScrollUp => self.panels[i].move_rows(-step),
             MouseEventKind::Down(MouseButton::Left) => {
                 self.active = i;
                 self.focus = Focus::Panels;
