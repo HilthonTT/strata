@@ -36,6 +36,10 @@ Press <Kbd>;</Kbd> for the git menu. It works on the marked items, or the hovere
 
 The same actions are commands: `:git diff`, `:git stage`, `:git unstage`, `:git discard`, `:git log`, `:git blame` and `:git commit <message>`. Anything else, like `:git push` or `:git pull --rebase`, runs as a git command in the current directory.
 
+## List what changed
+
+<Kbd>g m</Kbd> (<Kbd>alt+x</Kbd> in the classic preset) or `:changes` lists every modified, staged, renamed, conflicted and untracked file below the current folder, right in the panel. Mark them and open the git menu to stage or diff them together. Deleted files are left out. <Kbd>esc</Kbd> or <Kbd>h</Kbd> goes back to the folder.
+
 ## The git plugin
 
 The `git` plugin adds the current branch and the number of changes to the top bar, and a **Git** panel with `git status` — toggle it with <Kbd>g S</Kbd>.

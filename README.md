@@ -38,6 +38,7 @@ Panels, previews, git, undo, disk usage, Docker and remote servers behind a few 
 **Find things**
 
 - Filter by fuzzy match, glob or regex (`/`), fuzzy-find below a folder (`f`), and search contents with ripgrep (`ctrl+g`)
+- Go to an item as you type its name (`-`, then `]` / `[`), and list every file changed in git (`g m`)
 - `:find` by name, size, age, type or tag, with the results listed in the panel to work on
 
 **Beyond the local disk**
@@ -97,6 +98,10 @@ strata [DIR...]           # one panel per directory
 | `g S` | git status panel | `5` | disk usage |
 | `z t` | tree view / back | `;` | git menu |
 | `z g` | thumbnail grid / list | `h j k l` | move across the grid |
+| `-` | go to an item by name | `]` / `[` | next / previous match |
+| `v` / `V` | mark / unmark a range | `{` / `}` | move the tab left / right |
+| `y n` / `y s` | copy the name / without extension | `y u` | forget what was copied or cut |
+| `g m` | files changed in git | `:changes` | the same, as a command |
 | `z i` | hide / show git-ignored files | `.` | hide / show dotfiles |
 | `g j` | jump to a frequent folder | `:z <words>` | jump to the best match |
 | `?` | all keys | `q` | quit |
@@ -145,7 +150,7 @@ make check    # fmt, clippy, tests (what CI runs)
 make run
 ```
 
-The code is a Cargo workspace:
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup, how the code is laid out and what a pull request needs. The code is a Cargo workspace:
 
 | Crate | Purpose |
 | --- | --- |
@@ -154,7 +159,7 @@ The code is a Cargo workspace:
 | `strata-config` | config file, keymap, themes |
 | `strata-plugin` | Lua plugin host |
 | `strata` | the TUI |
-| `xtask` | dev tasks: `cargo xtask media` records the docs screenshots and GIFs |
+| `xtask` | dev tasks: `cargo xtask media` records the docs screenshots and GIFs, `cargo xtask social` draws the social preview |
 
 ## License
 

@@ -23,6 +23,10 @@ Globs and regular expressions work too, and list matches in their usual order:
 
 While a regex or glob is half-typed and invalid, the search line says why in red and the list keeps the last valid matches. `:select` takes the same globs and `re:` patterns to mark items: `:select *.{jpg,png}`, `:select re:^IMG_\d+`.
 
+## Go to an item by name
+
+<Kbd>-</Kbd> moves the cursor to the first item whose name contains what you type, without hiding the others. <Kbd>enter</Kbd> stays there, <Kbd>esc</Kbd> goes back to where you were. <Kbd>]</Kbd> and <Kbd>[</Kbd> then go to the next and previous match, and <Kbd>esc</Kbd> ends the search. Globs and `re:` regexes work as in the filter; capitals make plain text case-sensitive.
+
 ## Jump to frequent folders
 
 strata remembers every local folder you open and ranks them like [zoxide](https://github.com/ajeetdsouza/zoxide): each visit counts, and recent visits count more (four times within the hour, twice within the day, half after a week, a quarter after that). Old habits fade as the list grows, and folders that no longer exist are dropped.

@@ -26,13 +26,16 @@ strata ships two layouts. Choose one with `keymap` under `[general]`:
 | Toggle preview | <Kbd>w</Kbd> | <Kbd>f</Kbd> |
 | New tab | <Kbd>t</Kbd> | <Kbd>ctrl+t</Kbd> |
 | Copy path / current directory | <Kbd>y p</Kbd> / <Kbd>y d</Kbd> | <Kbd>ctrl+p</Kbd> / <Kbd>c</Kbd> |
+| Copy the name / without its extension | <Kbd>y n</Kbd> / <Kbd>y s</Kbd> | <Kbd>alt+y</Kbd> / none |
+| Forget what was copied or cut | <Kbd>y u</Kbd> | <Kbd>alt+u</Kbd> |
+| List files changed in git | <Kbd>g m</Kbd> | <Kbd>alt+x</Kbd> |
 | Hide / show files ignored by git | <Kbd>z i</Kbd> | <Kbd>alt+i</Kbd> |
 | Jump to a frequent folder | <Kbd>g j</Kbd> | <Kbd>alt+g</Kbd> |
 | Back / forward | <Kbd>H</Kbd> / <Kbd>L</Kbd> | none (use the history picker) |
 | History picker | <Kbd>g o</Kbd> | <Kbd>alt+h</Kbd> |
 | Disk usage view | <Kbd>5</Kbd> or <Kbd>g u</Kbd> | <Kbd>5</Kbd> |
 
-Both presets share <Kbd>F5</Kbd> (refresh), <Kbd>alt+j</Kbd> / <Kbd>alt+k</Kbd> (scroll the preview), <Kbd>alt+/</Kbd> (search the preview), <Kbd>tab</Kbd>, the arrow keys, <Kbd>/</Kbd>, <Kbd>.</Kbd>, <Kbd>:</Kbd>, <Kbd>?</Kbd>, <Kbd>T</Kbd>, <Kbd>1</Kbd>–<Kbd>5</Kbd>, <Kbd>ctrl+o</Kbd> (back), <Kbd>ctrl+g</Kbd>, <Kbd>e</Kbd>, <Kbd>E</Kbd>, <Kbd>Y</Kbd> (duplicate), <Kbd>=</Kbd> (permissions), <Kbd>C</Kbd> (compare), <Kbd>#</Kbd> (checksums), <Kbd>U</Kbd> (trash), <Kbd>X</Kbd> (extract), <Kbd>,</Kbd> (tags), <Kbd>;</Kbd> (git menu), <Kbd>v</Kbd> and <Kbd>J</Kbd> / <Kbd>K</Kbd> (select), <Kbd>F</Kbd> (footer), <Kbd>P</Kbd> (pin), <Kbd>alt+p</Kbd> / <Kbd>alt+R</Kbd> / <Kbd>alt+s</Kbd> (pause, resume, retry as root), <Kbd>alt+1</Kbd>–<Kbd>alt+9</Kbd> (tabs), <Kbd>q</Kbd> and <Kbd>Q</Kbd>. The vim preset adds <Kbd>g l</Kbd> / <Kbd>g L</Kbd> to paste symbolic links.
+Both presets share <Kbd>F5</Kbd> (refresh), <Kbd>alt+j</Kbd> / <Kbd>alt+k</Kbd> (scroll the preview), <Kbd>alt+/</Kbd> (search the preview), <Kbd>tab</Kbd>, the arrow keys, <Kbd>/</Kbd>, <Kbd>.</Kbd>, <Kbd>:</Kbd>, <Kbd>?</Kbd>, <Kbd>T</Kbd>, <Kbd>1</Kbd>–<Kbd>5</Kbd>, <Kbd>ctrl+o</Kbd> (back), <Kbd>ctrl+g</Kbd>, <Kbd>e</Kbd>, <Kbd>E</Kbd>, <Kbd>Y</Kbd> (duplicate), <Kbd>=</Kbd> (permissions), <Kbd>C</Kbd> (compare), <Kbd>#</Kbd> (checksums), <Kbd>U</Kbd> (trash), <Kbd>X</Kbd> (extract), <Kbd>,</Kbd> (tags), <Kbd>;</Kbd> (git menu), <Kbd>v</Kbd> and <Kbd>J</Kbd> / <Kbd>K</Kbd> (select), <Kbd>V</Kbd> (unmark a range), <Kbd>-</Kbd> then <Kbd>]</Kbd> / <Kbd>[</Kbd> (go to an item by name), <Kbd>&#123;</Kbd> / <Kbd>&#125;</Kbd> (move the tab), <Kbd>F</Kbd> (footer), <Kbd>P</Kbd> (pin), <Kbd>alt+p</Kbd> / <Kbd>alt+R</Kbd> / <Kbd>alt+s</Kbd> (pause, resume, retry as root), <Kbd>alt+1</Kbd>–<Kbd>alt+9</Kbd> (tabs), <Kbd>q</Kbd> and <Kbd>Q</Kbd>. The vim preset adds <Kbd>g l</Kbd> / <Kbd>g L</Kbd> to paste symbolic links.
 
 ## Remapping
 
@@ -55,13 +58,13 @@ Keys are written as `j`, `G`, `space`, `enter`, `esc`, `tab`, `backtab`, `backsp
 | `up`, `down`, `top`, `bottom`, `page_up`, `page_down`, `half_page_up`, `half_page_down` | Movement |
 | `parent`, `open`, `left`, `right`, `back`, `forward`, `history`, `home`, `root`, `jump` | Navigation (`left`/`right` are `parent`/`open`, except in the grid where they move across it) |
 | `next_panel`, `prev_panel`, `new_panel`, `close_panel`, `focus_sidebar`, `focus_panels` | Panels |
-| `new_tab`, `close_tab`, `next_tab`, `prev_tab` | Tabs |
-| `toggle_select`, `select_all`, `invert_selection`, `visual_mode`, `select_down`, `select_up`, `clear` | Selection |
-| `copy`, `cut`, `paste`, `copy_to_other`, `move_to_other` | Clipboard and transfers |
+| `new_tab`, `close_tab`, `next_tab`, `prev_tab`, `move_tab_left`, `move_tab_right` | Tabs |
+| `toggle_select`, `select_all`, `invert_selection`, `visual_mode`, `visual_unset`, `select_down`, `select_up`, `clear` | Selection |
+| `copy`, `cut`, `paste`, `clear_clipboard`, `copy_to_other`, `move_to_other` | Clipboard and transfers |
 | `delete`, `delete_permanent`, `rename`, `bulk_rename`, `rename_pattern`, `new_file`, `new_dir`, `undo`, `redo`, `duplicate`, `paste_symlink`, `paste_relative_symlink`, `paste_hardlink`, `chmod`, `compare`, `checksum`, `open_trash` | File operations |
 | `preview_down`, `preview_up`, `preview_find`, `preview_next`, `preview_prev` | Preview |
-| `copy_path`, `copy_cwd`, `cancel_job`, `pause_job`, `retry_job`, `retry_as_root` | Misc |
-| `filter`, `fuzzy_find`, `content_search`, `find_prompt`, `flatten` | Search |
+| `copy_path`, `copy_cwd`, `copy_name`, `copy_stem`, `cancel_job`, `pause_job`, `retry_job`, `retry_as_root` | Misc |
+| `filter`, `find_item`, `find_next`, `find_prev`, `git_changes`, `fuzzy_find`, `content_search`, `find_prompt`, `flatten` | Search |
 | `git_menu`, `tag_menu` | Git and tags |
 | `toggle_hidden`, `toggle_gitignored`, `toggle_preview`, `toggle_sidebar`, `toggle_footer`, `cycle_sort`, `reverse_sort`, `sort_menu`, `toggle_dir_sizes`, `toggle_tree`, `toggle_grid`, `collapse_all`, `refresh` | View |
 | `view_files`, `view_dashboard`, `view_docker`, `view_connections`, `view_usage` | Views |
