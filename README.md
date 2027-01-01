@@ -18,6 +18,16 @@ Panels, previews, git, undo, disk usage, Docker and remote servers behind a few 
 | **Git menu** | **Thumbnail grid** |
 | ![Diff, stage, commit, log and blame](website/public/media/git.png) | ![A folder of pictures as tiles](website/public/media/grid.png) |
 
+## Demo
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=jjrBXOxDv3o">
+    <img src="https://img.youtube.com/vi/jjrBXOxDv3o/hqdefault.jpg" width="480" alt="Watch the strata demo on YouTube">
+  </a>
+  <br>
+  <em>▶ Watch the demo on YouTube</em>
+</p>
+
 ## Features
 
 **Browse**
